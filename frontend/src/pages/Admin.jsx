@@ -148,6 +148,17 @@ const SECTIONS = [
     groupe: 'Suivi',
   },
   {
+    // Sécurité ACTIVE (29/11) : le coupe-circuit du site. Volontairement ABSENT des
+    // onglets principaux — c'est un geste de crise, qui ne doit pas se trouver sous
+    // le pouce pendant la consultation quotidienne — mais accessible en un clic
+    // dans la barre latérale, dans son propre groupe.
+    cle: 'urgence',
+    libelle: 'Panneau d’urgence',
+    icone: 'alert',
+    sous: 'Couper temporairement le site et suivre l’état du blocage',
+    groupe: 'Sécurité',
+  },
+  {
     cle: 'profil',
     libelle: 'Mon profil',
     icone: 'shieldCheck',
@@ -156,7 +167,7 @@ const SECTIONS = [
   },
 ];
 
-const GROUPES = ['Suivi', 'Compte'];
+const GROUPES = ['Suivi', 'Sécurité', 'Compte'];
 
 /**
  * Onglets principaux, affichés en haut de CHAQUE écran du back-office.
@@ -977,6 +988,10 @@ export default function Admin() {
               onOuvrirUtilisateur={ouvrirUtilisateur}
               onRafraichir={rafraichir}
             />
+          ) : null}
+
+          {section === 'urgence' ? (
+            <VueModeUrgence onMessage={setMessage} onGererErreur={gererErreur} />
           ) : null}
 
           {section === 'profil' ? (
@@ -5319,6 +5334,212 @@ function VueDemandesCategories({ cle, onMessage, onGererErreur, onRafraichir }) 
         </div>
       )}
     </Panneau>
+  );
+}
+
+/* ───────────────────────── Panneau d'urgence (29/11) ───────────────────────── */
+
+/**
+ * Coupe-circuit du site : un écran, deux gestes opposés.
+ *
+ * Le serveur est SEUL juge : cet écran n'écrit rien en local, il appelle
+ * POST /api/admin/urgence/activer|desactiver puis réaffiche l'état RENVOYÉ par le
+ * serveur. Un administrateur qui ouvre le back-office sur son téléphone voit donc
+ * toujours la vérité, même si la coupure a été déclenchée depuis un autre poste.
+ *
+ * Confirmation obligatoire (window.confirm, comme la suppression d'un agent) :
+ * couper le site coupe aussi les paiements mobile money et la messagerie. Ce n'est
+ * pas un bouton qu'on effleure ; l'alerte WhatsApp qui part à chaque geste garde
+ * la trace de qui a coupé, et quand.
+ */
+function VueModeUrgence({ onMessage, onGererErreur }) {
+  const [etat, setEtat] = useState(null);
+  const [motif, setMotif] = useState('');
+  const [chargement, setChargement] = useState(true);
+  const [enCours, setEnCours] = useState('');
+  const [erreur, setErreur] = useState('');
+  const [relecture, setRelecture] = useState(0);
+
+  useEffect(() => {
+    let vivant = true;
+    setChargement(true);
+    adminApi
+      .etatUrgence()
+      .then((reponse) => {
+        if (vivant && reponse?.urgence) setEtat(reponse.urgence);
+      })
+      .catch((err) => {
+        if (!vivant || onGererErreur(err)) return;
+        setErreur(err?.message || 'État du mode urgence indisponible pour le moment.');
+      })
+      .finally(() => {
+        if (vivant) setChargement(false);
+      });
+    return () => {
+      vivant = false;
+    };
+  }, [relecture, onGererErreur]);
+
+  const actif = Boolean(etat?.actif);
+
+  const activer = async () => {
+    const question = [
+      'ACTIVER LE MODE URGENCE ?',
+      '',
+      "Toute l'application répondra « L'application est en maintenance. » (503) :",
+      'annonces, messagerie, notifications et paiements mobile money',
+      "s'arrêtent immédiatement pour tout le monde.",
+      '',
+      'Seul ce back-office reste accessible, pour lever le blocage.',
+      'Une alerte WhatsApp sera envoyée.',
+    ].join('\n');
+    if (!window.confirm(question)) return;
+
+    setEnCours('activer');
+    setErreur('');
+    try {
+      const reponse = await adminApi.activerUrgence(motif.trim());
+      if (reponse?.urgence) setEtat(reponse.urgence);
+      setMotif('');
+      onMessage(reponse?.message || 'Mode urgence activé.');
+    } catch (err) {
+      if (!onGererErreur(err)) setErreur(err?.message || 'Activation du mode urgence impossible.');
+    } finally {
+      setEnCours('');
+    }
+  };
+
+  const desactiver = async () => {
+    const question = [
+      'Désactiver le mode urgence ?',
+      '',
+      "L'application redevient immédiatement accessible à tous.",
+      'Une alerte WhatsApp sera envoyée.',
+    ].join('\n');
+    if (!window.confirm(question)) return;
+
+    setEnCours('desactiver');
+    setErreur('');
+    try {
+      const reponse = await adminApi.desactiverUrgence();
+      if (reponse?.urgence) setEtat(reponse.urgence);
+      onMessage(reponse?.message || 'Mode urgence levé.');
+    } catch (err) {
+      if (!onGererErreur(err)) setErreur(err?.message || 'Levée du mode urgence impossible.');
+    } finally {
+      setEnCours('');
+    }
+  };
+
+  return (
+    <div className="bo-empile bo-apparition">
+      {erreur ? (
+        <Alerte variante="erreur" icone="alert" onFermer={() => setErreur('')}>
+          {erreur}
+        </Alerte>
+      ) : null}
+
+      <Panneau
+        titre="Mode urgence"
+        sous="Coupe-circuit du site public : à utiliser pendant une attaque, jamais comme maintenance ordinaire"
+      >
+        {chargement ? (
+          <EtatChargement texte="Lecture de l’état du site…" />
+        ) : (
+          <>
+            <div className="bo-ligne-actions">
+              <Badge variante={actif ? 'ko' : 'ok'} icone={actif ? 'alert' : 'check'}>
+                {actif ? 'SITE FERMÉ (503)' : 'Site en ligne'}
+              </Badge>
+              <button
+                type="button"
+                className="bo-btn bo-btn--petit"
+                onClick={() => setRelecture((n) => n + 1)}
+                disabled={Boolean(enCours)}
+              >
+                <Icon name="refresh" size={13} />
+                Relire l’état
+              </button>
+            </div>
+
+            <dl className="bo-dl">
+              <dt>Site coupé depuis</dt>
+              <dd>{actif && etat?.declencheLe ? formatDateHeure(etat.declencheLe) : '—'}</dd>
+              <dt>Déclenché par</dt>
+              <dd>{actif ? etat?.declenchePar || '—' : '—'}</dd>
+              <dt>Motif</dt>
+              <dd>{actif ? etat?.motif || 'non précisé' : '—'}</dd>
+              <dt>Dernière levée</dt>
+              <dd>
+                {etat?.leveLe
+                  ? `${formatDateHeure(etat.leveLe)}${etat?.levePar ? ` · ${etat.levePar}` : ''}`
+                  : '—'}
+              </dd>
+            </dl>
+
+            <label className="bo-champ bo-champ--large">
+              <span className="bo-etiquette">Motif du blocage (facultatif, visible par l’équipe)</span>
+              <input
+                className="bo-entree"
+                type="text"
+                maxLength={140}
+                value={motif}
+                onChange={(e) => setMotif(e.target.value)}
+                placeholder="Attaque en cours : tentatives de connexion massives…"
+                disabled={actif || Boolean(enCours)}
+              />
+            </label>
+
+            {/* Deux boutons, un seul possible à la fois : l'écran dit toujours
+                quel geste est encore disponible, sans laisser croire qu'on peut
+                « réactiver » un site déjà ouvert. */}
+            <div className="bo-ligne-actions">
+              <button
+                type="button"
+                className="bo-btn bo-btn--danger"
+                onClick={activer}
+                disabled={actif || Boolean(enCours)}
+              >
+                <Icon
+                  name={enCours === 'activer' ? 'loader' : 'alert'}
+                  size={14}
+                  className={enCours === 'activer' ? 'bo-tourne' : ''}
+                />
+                🚨 ACTIVER LE MODE URGENCE
+              </button>
+              <button
+                type="button"
+                className="bo-btn bo-btn--ok"
+                onClick={desactiver}
+                disabled={!actif || Boolean(enCours)}
+              >
+                <Icon
+                  name={enCours === 'desactiver' ? 'loader' : 'check'}
+                  size={14}
+                  className={enCours === 'desactiver' ? 'bo-tourne' : ''}
+                />
+                Désactiver
+              </button>
+            </div>
+          </>
+        )}
+      </Panneau>
+
+      <Panneau titre="Ce que fait exactement ce bouton" sous="Pour décider en connaissance de cause">
+        <p className="bo-petit bo-doux">
+          • Les visiteurs reçoivent « L’application est en maintenance. » (HTTP 503) sur toutes les routes.
+        </p>
+        <p className="bo-petit bo-doux">
+          • Le back-office et /api/health restent joignables : c’est par là que l’on rouvre le site.
+        </p>
+        <p className="bo-petit bo-doux">
+          • Le blocage est immédiat et ne dépend pas de MongoDB ; il repart « inactif » après un redéploiement.
+        </p>
+        <p className="bo-petit bo-doux">
+          • Chaque activation et chaque levée envoie une alerte WhatsApp à l’administrateur.
+        </p>
+      </Panneau>
+    </div>
   );
 }
 

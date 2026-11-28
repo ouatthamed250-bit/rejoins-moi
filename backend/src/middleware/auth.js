@@ -8,6 +8,9 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Agent from '../models/Agent.js';
+// Alertes WhatsApp (services/alertes.js) : un jeton falsifié ou un accès au
+// back-office refusé est un signal d'intrusion, pas une simple ligne de journal.
+import { envoyerAlerte, ipAppelant, masquerNumero } from '../services/alertes.js';
 
 const FALLBACK_SECRET = 'rejoins-moi-dev-secret-non-securise';
 
@@ -58,6 +61,32 @@ function extractToken(req) {
 }
 
 /**
+ * Alerte WhatsApp sur un accès refusé (jamais attendue : voir services/alertes.js).
+ *
+ * Ce qui est envoyé : la raison, l'espace visé, la route, l'IP et l'identifiant
+ * SAISI MASQUÉ. Jamais le jeton, jamais le mot de passe : un message WhatsApp peut
+ * être lu par-dessus une épaule ou transféré par erreur.
+ *
+ * `contexte` sert aussi de clé d'anti-flot : une même source ne produit qu'une
+ * alerte toutes les deux minutes, même si elle martèle la route.
+ *
+ * @param {import('express').Request} req
+ * @param {string} contexte espace visé (« admin », « utilisateur », « agent »)
+ * @param {string} raison ce qui a été refusé
+ */
+function alerterAccesRefuse(req, contexte, raison) {
+  const saisi = req?.body?.identifiant ?? req?.body?.telephone;
+  const lignes = [
+    `Accès refusé : ${raison}`,
+    `Espace : ${contexte}`,
+    `Route : ${req?.method || '?'} ${String(req?.originalUrl || '').split('?')[0]}`,
+    `IP : ${ipAppelant(req)}`,
+  ];
+  if (saisi) lignes.push(`Identifiant saisi : ${masquerNumero(saisi)}`);
+  void envoyerAlerte(lignes.join('\n'), { cle: `auth:${contexte}:${ipAppelant(req)}` });
+}
+
+/**
  * Jeton d'un AGENT DE TERRAIN (espace /agent, 26/11).
  *
  * Volontairement DISTINCT de celui d'un utilisateur : le jeton porte
@@ -94,6 +123,7 @@ export async function protectAgent(req, res, next) {
 
     const payload = jwt.verify(token, getJwtSecret());
     if (payload.role !== 'agent') {
+      alerterAccesRefuse(req, 'agent', 'jeton sans le rôle agent présenté sur l’espace agent');
       return res.status(401).json({ error: 'Jeton agent invalide.' });
     }
     const agent = await Agent.findById(payload.sub).select('+motDePasseHash');
@@ -119,6 +149,9 @@ export async function protectAgent(req, res, next) {
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ error: 'Session agent expirée, reconnectez-vous.', code: 'TOKEN_EXPIRED' });
     }
+    // Jeton fabriqué, signature inconnue, en-tête illisible : c'est une tentative,
+    // pas une simple session périmée (l'expiration, elle, ne déclenche rien).
+    alerterAccesRefuse(req, 'agent', 'jeton agent invalide ou falsifié');
     return res.status(401).json({ error: 'Jeton agent invalide.' });
   }
 }
@@ -135,26 +168,39 @@ export async function protectAgent(req, res, next) {
 export async function protectAdmin(req, res, next) {
   try {
     const token = extractToken(req);
-    if (!token) return res.status(401).json({ error: 'Authentification administrateur requise.' });
+    if (!token) {
+      // Aucun jeton sur une route de back-office : un navigateur oublié peut en
+      // produire une, mais c'est aussi la signature d'un balayage automatisé.
+      alerterAccesRefuse(req, 'admin', 'aucun jeton fourni sur une route back-office');
+      return res.status(401).json({ error: 'Authentification administrateur requise.' });
+    }
 
     const payload = jwt.verify(token, getJwtSecret());
     // Un jeton d'AGENT DE TERRAIN n'ouvre jamais le back-office, même si son
     // porteur connaît un ObjectId de compte administrateur.
     if (payload.role === 'agent') {
+      alerterAccesRefuse(req, 'admin', 'jeton d’agent de terrain présenté sur le back-office');
       return res.status(401).json({ error: 'Jeton agent refusé sur le back-office.' });
     }
     const user = await User.findById(payload.sub);
     // `supprimeAt` = compte anonymisé (droit à l'effacement). Le document existe
     // encore pour les paiements, mais il ne doit plus rien ouvrir.
     if (!user || user.supprimeAt) {
+      alerterAccesRefuse(req, 'admin', 'jeton signé pour un compte introuvable ou supprimé');
       return res.status(401).json({ error: 'Compte introuvable ou supprimé.' });
     }
     if ((user.statutCompte || 'actif') === 'suspendu') {
+      alerterAccesRefuse(req, 'admin', 'compte administrateur suspendu');
       return res
         .status(403)
         .json({ error: 'Compte administrateur suspendu.', details: { code: 'COMPTE_SUSPENDU' } });
     }
-    if (!user.estAdmin) return res.status(403).json({ error: 'Accès administrateur requis.' });
+    if (!user.estAdmin) {
+      // Le cas le plus intéressant : un compte ordinaire (ou compromis) tente
+      // d'entrer dans le back-office. C'est une élévation de privilèges tentée.
+      alerterAccesRefuse(req, 'admin', 'compte sans le rôle administrateur');
+      return res.status(403).json({ error: 'Accès administrateur requis.' });
+    }
 
     req.user = user;
     return next();
@@ -162,6 +208,8 @@ export async function protectAdmin(req, res, next) {
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ error: 'Session admin expirée, reconnectez-vous.', code: 'TOKEN_EXPIRED' });
     }
+    // Signature invalide, jeton fabriqué, en-tête illisible : tentative d'intrusion.
+    alerterAccesRefuse(req, 'admin', 'jeton administrateur invalide ou falsifié');
     return res.status(401).json({ error: 'Jeton invalide.' });
   }
 }
@@ -184,6 +232,7 @@ export async function protect(req, res, next) {
     // Un jeton d'agent de terrain n'ouvre pas une session utilisateur : les deux
     // espaces restent étanches (voir signAgentToken ci-dessus).
     if (payload.role === 'agent') {
+      alerterAccesRefuse(req, 'utilisateur', 'jeton d’agent présenté sur l’espace utilisateur');
       return res.status(401).json({ error: 'Jeton agent refusé : espace utilisateur.' });
     }
     const user = await User.findById(payload.sub);
@@ -214,6 +263,9 @@ export async function protect(req, res, next) {
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ error: 'Session expirée, reconnectez-vous.', code: 'TOKEN_EXPIRED' });
     }
+    // Jeton falsifié : signalé. Une session simplement expirée est un cas normal
+    // (le jeton dure 30 jours), elle ne réveille donc pas l'administrateur.
+    alerterAccesRefuse(req, 'utilisateur', 'jeton utilisateur invalide ou falsifié');
     return res.status(401).json({ error: 'Jeton invalide.' });
   }
 }
@@ -236,8 +288,13 @@ export async function optionalAuth(req, res, next) {
     // carnet de visites n'existent plus, il n'a rien à personnaliser.
     if (req.user?.supprimeAt) req.user = undefined;
     return next();
-  } catch {
-    // Token invalide -> on ignore simplement, la route reste accessible.
+  } catch (err) {
+    // Token invalide -> on ignore simplement, la route reste accessible. Un jeton
+    // FALSIFIÉ (et non simplement expiré) est tout de même signalé : c'est une
+    // tentative, même si la route répond quand même en anonyme.
+    if (err?.name !== 'TokenExpiredError') {
+      alerterAccesRefuse(req, 'session optionnelle', 'jeton invalide sur une route publique');
+    }
     return next();
   }
 }

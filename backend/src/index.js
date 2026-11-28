@@ -21,6 +21,9 @@ import helmet from 'helmet';
 
 import { connectDB, isDbReady, etatBase } from './config/db.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
+// Détection des tentatives d'injection (alerte WhatsApp) et coupe-circuit global.
+import { detecterInjections } from './middleware/sanitize.js';
+import { bloquerSiUrgence } from './middleware/modeUrgence.js';
 
 import usersRouter from './routes/users.js';
 import establishmentsRouter from './routes/establishments.js';
@@ -32,6 +35,9 @@ import agentsRouter from './routes/agents.js';
 import adminRouter from './routes/admin.js';
 import { isPaymentConfigured, getUnlockFee } from './services/cinetpay.js';
 import { etatNotifications, cleVapidPublique } from './services/notifications.js';
+// Sécurité ACTIVE (29/11) : alertes WhatsApp et état du coupe-circuit.
+import { etatAlertes } from './services/alertes.js';
+import { etatUrgence, fichierEtatUrgence } from './services/urgence.js';
 import {
   ABONNEMENT,
   getFormules,
@@ -159,6 +165,13 @@ const ROUTES_PHOTOS = ['/api/users', '/api/establishments'];
 app.use(ROUTES_PHOTOS, express.json({ limit: '3mb', verify: conserverRawBody }));
 app.use(express.json({ limit: '1mb', verify: conserverRawBody }));
 
+// ── Détection des tentatives d'injection (alerte WhatsApp, 29/11) ──
+// APRÈS l'analyse du corps (sinon `req.body` serait vide) et AVANT les routes :
+// un `$ne` glissé dans un champ non déclaré, ou un `<script>` dans un texte libre,
+// est signalé sur le téléphone de l'administrateur. Le middleware n'altère pas la
+// requête (les protections restent les listes blanches de champs et les validations).
+app.use(detecterInjections);
+
 // ── Journal de requêtes minimal (utile sur réseau instable : on voit ce qui part) ──
 //
 // Le temps de traitement est aussi renvoyé dans l'en-tête `X-Temps-Serveur`. C'est
@@ -182,6 +195,14 @@ app.use((req, res, next) => {
   });
   next();
 });
+
+// ── Mode urgence : coupe-circuit global (voir services/urgence.js) ──
+// Placé avant TOUTES les routes : quand l'administrateur a coupé le site, chaque
+// requête reçoit 503 « L'application est en maintenance. » — sauf /api/admin…
+// (le bouton de sortie doit rester joignable), /api/health (supervision de
+// l'hébergeur) et les pré-vols CORS. Il ne lit qu'un booléen en mémoire : il
+// fonctionne donc même si MongoDB est indisponible.
+app.use(bloquerSiUrgence);
 
 // ── Santé du service ──
 app.get('/api', (req, res) => {
@@ -244,6 +265,15 @@ app.get('/api/health', (req, res) => {
     // de l'hébergeur ont été lues ET acceptées par la bibliothèque. Aucune clé
     // n'est exposée ici (voir GET /api/push/public-key pour la clé publique).
     notifications: etatNotifications(),
+    // Sécurité ACTIVE (29/11) :
+    //  • `modeUrgence` indique si le site est coupé (et depuis quand) — information
+    //    publique par nature : tout visiteur reçoit déjà le 503 correspondant ;
+    //  • `alertes` dit si le canal WhatsApp est prêt. Ni la clé CallMeBot ni le
+    //    numéro complet n'y figurent (seulement les 4 derniers chiffres).
+    securite: {
+      modeUrgence: etatUrgence(),
+      alertes: etatAlertes(),
+    },
     horodatage: new Date().toISOString(),
   });
 });
@@ -297,6 +327,14 @@ async function demarrer() {
         : isPaymentConfigured()
           ? 'CinetPay configuré'
           : 'non configuré (déblocage contact -> HTTP 501)'}`
+    );
+    // Sécurité ACTIVE : deux lignes de plus au démarrage, pour savoir tout de suite
+    // si les alertes WhatsApp sont branchées et si le site a été coupé avant le
+    // redémarrage (état relu depuis backend/data/urgence.json).
+    console.log(`  ▸ Alertes WhatsApp : ${etatAlertes().pret ? `prêtes (${etatAlertes().destinataire})` : 'NON configurées (WHATSAPP_ALERT_PHONE / _APIKEY)'}`);
+    const urgence = etatUrgence();
+    console.log(
+      `  ▸ Mode urgence : ${urgence.actif ? `ACTIF depuis ${urgence.declencheLe || '—'}` : 'inactif'} (état : ${fichierEtatUrgence()})`
     );
     console.log('');
   });

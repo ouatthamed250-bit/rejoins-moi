@@ -196,6 +196,14 @@ export const adminApi = {
       method: 'PATCH',
       body: { aVerifier: false },
     }),
+  // ── Panneau d'urgence (29/11) ─────────────────────────────────────────────
+  // Coupe-circuit du site : le serveur répond 503 « L'application est en
+  // maintenance. » à tout le monde SAUF au back-office (sinon plus de bouton pour
+  // rouvrir) et à /api/health (supervision de l'hébergeur). Chaque activation ou
+  // levée envoie une alerte WhatsApp : trace de qui a coupé le site, et quand.
+  etatUrgence: () => requeteAdmin('/urgence'),
+  activerUrgence: (motif = '') => requeteAdmin('/urgence/activer', { method: 'POST', body: { motif } }),
+  desactiverUrgence: () => requeteAdmin('/urgence/desactiver', { method: 'POST', body: {} }),
 };
 
 export default adminApi;

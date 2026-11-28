@@ -9,6 +9,9 @@
 //   POST   /api/admin/login                     -> connexion admin (identifiant + mot de passe)
 //   GET    /api/admin/moi                        -> profil admin courant
 //   PATCH  /api/admin/moi/mot-de-passe           -> l'admin change SON mot de passe
+//   GET    /api/admin/urgence                    -> état du mode urgence (site coupé ?)
+//   POST   /api/admin/urgence/activer            -> COUPER le site (maintenance, 503)
+//   POST   /api/admin/urgence/desactiver         -> rouvrir le site
 //   GET    /api/admin/statistiques               -> tableau de bord (compteurs globaux)
 //   GET    /api/admin/utilisateurs               -> liste/recherche des comptes inscrits
 //   GET    /api/admin/utilisateurs/:id           -> détail d'un compte
@@ -69,6 +72,15 @@ import { limiteurAuth } from '../middleware/rateLimit.js';
 import { normalizePhone, escapeRegex } from '../utils/validators.js';
 import { getUnlockFee, getCurrency } from '../services/cinetpay.js';
 import { anonymiserOuSupprimerCompte } from '../services/suppressionCompte.js';
+// Panneau d'urgence (coupe-circuit du site) et alertes WhatsApp : les deux gestes
+// de sécurité ACTIVE du back-office (voir services/urgence.js et services/alertes.js).
+import {
+  etatUrgence,
+  modeUrgenceActif,
+  activerUrgence,
+  desactiverUrgence,
+} from '../services/urgence.js';
+import { envoyerAlerte, masquerNumero } from '../services/alertes.js';
 import { getDepots, getSupportWhatsapp } from '../config/paiement.js';
 import { estModeGratuit } from '../config/abonnement.js';
 import { libelleFamille } from '../config/categories.js';
@@ -150,6 +162,103 @@ router.patch(
     user.motDePasseHash = await User.hashMotDePasse(nouveau);
     await user.save();
     res.json({ ok: true, message: 'Mot de passe administrateur modifié.' });
+  })
+);
+
+/* ───────────── Panneau d'urgence : coupe-circuit du site (29/11) ───────────── */
+
+/**
+ * GET /api/admin/urgence — le site est-il coupé, et depuis quand ?
+ *
+ * Pourquoi une lecture dédiée alors que /api/health expose déjà l'état ? Pour que
+ * l'écran d'urgence n'interroge QUE son état à lui, avec le jeton admin : la page
+ * se recharge sans dépendre d'une route publique qui, elle, ne doit jamais révéler
+ * qui a déclenché le blocage.
+ */
+router.get(
+  '/urgence',
+  protectAdmin,
+  asyncHandler(async (req, res) => {
+    res.json({ urgence: etatUrgence() });
+  })
+);
+
+/**
+ * POST /api/admin/urgence/activer — COUPER temporairement l'application.
+ *
+ * Effet immédiat (aucun redémarrage) : le middleware global de index.js répond
+ * 503 « L'application est en maintenance. » à toutes les requêtes, SAUF
+ * /api/admin… (sinon le bouton de sortie disparaîtrait avec le site) et
+ * /api/health (sinon l'hébergeur croirait le service mort).
+ *
+ * Ce qui continue de fonctionner : ce back-office, et rien d'autre. Ce qui
+ * s'arrête : annonces, messagerie, notifications, paiements — donc aussi
+ * l'encaissement mobile money. C'est un geste de crise, pas un mode de
+ * maintenance ordinaire ; l'écran demande une confirmation explicite.
+ *
+ * L'alerte WhatsApp part SYSTÉMATIQUEMENT (`delaiAntiFlotMs: 0`) : couper le site
+ * doit laisser une trace sur le téléphone de l'administrateur, même s'il l'a
+ * déclenché lui-même (c'est aussi la preuve en cas de jeton admin volé).
+ */
+router.post(
+  '/urgence/activer',
+  protectAdmin,
+  assainirChamps(['motif']),
+  asyncHandler(async (req, res) => {
+    const motif = String(req.body?.motif || '').trim().slice(0, 140);
+    const dejaActif = modeUrgenceActif();
+    const par = `admin ${masquerNumero(req.user?.telephone)}`;
+    const urgence = activerUrgence({ motif, par });
+
+    void envoyerAlerte(
+      [
+        'MODE URGENCE ACTIVÉ depuis le back-office.',
+        `Motif : ${motif || 'non précisé'}`,
+        `Par : ${par}`,
+        "Le site répond désormais 503 « L'application est en maintenance. »",
+      ].join('\n'),
+      { cle: 'urgence:activer', delaiAntiFlotMs: 0 }
+    );
+
+    res.json({
+      urgence,
+      message: dejaActif
+        ? 'Le mode urgence était déjà actif : le motif a été mis à jour.'
+        : "Mode urgence activé : l'application répond désormais « en maintenance » (503) à tous les visiteurs.",
+    });
+  })
+);
+
+/**
+ * POST /api/admin/urgence/desactiver — rouvrir l'application.
+ *
+ * Idempotent : appelé sur un site déjà ouvert, il ne fait que rafraîchir la date de
+ * levée (utile si l'écran était resté ouvert pendant que quelqu'un d'autre levait
+ * le blocage). L'alerte part systématiquement, comme pour l'activation.
+ */
+router.post(
+  '/urgence/desactiver',
+  protectAdmin,
+  asyncHandler(async (req, res) => {
+    const etaitActif = modeUrgenceActif();
+    const par = `admin ${masquerNumero(req.user?.telephone)}`;
+    const urgence = desactiverUrgence({ par });
+
+    void envoyerAlerte(
+      [
+        etaitActif ? 'MODE URGENCE LEVÉ depuis le back-office.' : 'Mode urgence : demande de levée sur un site déjà ouvert.',
+        `Par : ${par}`,
+        'Le site redevient accessible à tous.',
+      ].join('\n'),
+      { cle: 'urgence:desactiver', delaiAntiFlotMs: 0 }
+    );
+
+    res.json({
+      urgence,
+      message: etaitActif
+        ? "Mode urgence levé : l'application est de nouveau accessible."
+        : "Le site était déjà ouvert : aucune interruption n'a eu lieu.",
+    });
   })
 );
 

@@ -383,7 +383,17 @@
 //       sans recharger la page. Nouveau nom de cache obligatoire : un poste déjà
 //       ouvert doit recevoir le bundle Admin.jsx corrigé, sinon il garderait
 //       l’ancien bouton cassé.
-const VERSION = 'v46';
+// v47 : sécurité active — alertes WhatsApp et panneau d’urgence (29/11).
+//       • Le serveur prévient l’administrateur sur WhatsApp (CallMeBot, gratuit)
+//         dès qu’une attaque est détectée : plafond de tentatives atteint, jeton
+//         falsifié, accès back-office refusé, tentative d’injection (<script>,
+//         $ne…), activation ou levée du mode urgence.
+//       • Nouvel écran « Panneau d’urgence » du back-office : un bouton rouge
+//         coupe le site (503 « L’application est en maintenance. »), un bouton vert
+//         le rouvre. Admin.jsx et utils/api/admin.js changent (nouvelle empreinte
+//         index-*.js) : nouveau nom de cache obligatoire, sinon un poste déjà
+//         ouvert garderait l’ancien back-office, sans le bouton d’urgence.
+const VERSION = 'v47';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

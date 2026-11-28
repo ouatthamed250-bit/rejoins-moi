@@ -31,6 +31,10 @@
 //   AUTH_RATE_WINDOW_MS  (défaut 60000)  : taille de la fenêtre en millisecondes
 
 import { normalizePhone } from '../utils/validators.js';
+// Alerte WhatsApp (services/alertes.js) : prévient l'administrateur qu'un plafond
+// vient d'être atteint. Appelée SANS `await` (fire-and-forget) : une alerte lente
+// ne doit jamais retarder la réponse 429.
+import { envoyerAlerte, masquerNumero } from '../services/alertes.js';
 
 const MAX_DEFAUT = Number(process.env.AUTH_RATE_MAX) || 8;
 const MAX_IP_DEFAUT = Number(process.env.AUTH_RATE_IP_MAX) || 20;
@@ -86,8 +90,29 @@ function delaiAvantLiberation(historique, max, fenetreMs, maintenant) {
   return Math.max(1, Math.ceil((fenetreMs - (maintenant - liberateur)) / 1000));
 }
 
-/** Réponse 429 commune aux deux plafonds. */
-function refuser(res, secondes, max, portee) {
+/**
+ * Réponse 429 commune aux deux plafonds (+ alerte WhatsApp).
+ *
+ * L'alerte est dédupliquée par IP et par portée (`cle`) : un attaquant qui insiste
+ * ne produit pas une alerte par requête — sans quoi le téléphone de
+ * l'administrateur deviendrait illisible et le service d'alerte saturé, au moment
+ * précis où il faut le garder disponible.
+ */
+function refuser(req, res, secondes, max, portee) {
+  const ip = ipFiable(req);
+  const numero = numeroDe(req);
+  const compte = numero === 'sans-numero' ? 'numéro non fourni' : masquerNumero(numero);
+  void envoyerAlerte(
+    [
+      'Plafond de tentatives atteint (rate limiting).',
+      `Route : ${req.method} ${String(req.originalUrl || '').split('?')[0]}`,
+      `IP : ${ip}`,
+      `Compte visé : ${compte}`,
+      `Plafond : ${max} requêtes/minute (portée : ${portee === 'ip' ? 'connexion' : 'numéro'})`,
+    ].join('\n'),
+    { cle: `rate:${portee}:${ip}` }
+  );
+
   res.set('Retry-After', String(secondes));
   const detail =
     portee === 'ip'
@@ -140,6 +165,7 @@ export function limiteurAuth({
       const historiqueIp = historiqueRecent(cleIp, fenetreMs, maintenant);
       if (historiqueIp.length >= maxParIp) {
         return refuser(
+          req,
           res,
           delaiAvantLiberation(historiqueIp, maxParIp, fenetreMs, maintenant),
           maxParIp,
@@ -153,6 +179,7 @@ export function limiteurAuth({
     const historiqueNumero = historiqueRecent(cleNumero, fenetreMs, maintenant);
     if (historiqueNumero.length >= max) {
       return refuser(
+        req,
         res,
         delaiAvantLiberation(historiqueNumero, max, fenetreMs, maintenant),
         max,

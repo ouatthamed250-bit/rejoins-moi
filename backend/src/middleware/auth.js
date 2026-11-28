@@ -8,7 +8,7 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Agent from '../models/Agent.js';
-// Alertes WhatsApp (services/alertes.js) : un jeton falsifié ou un accès au
+// Alertes Telegram (services/alertes.js) : un jeton falsifié ou un accès au
 // back-office refusé est un signal d'intrusion, pas une simple ligne de journal.
 import { envoyerAlerte, ipAppelant, masquerNumero } from '../services/alertes.js';
 
@@ -61,10 +61,10 @@ function extractToken(req) {
 }
 
 /**
- * Alerte WhatsApp sur un accès refusé (jamais attendue : voir services/alertes.js).
+ * Alerte Telegram sur un accès refusé (jamais attendue : voir services/alertes.js).
  *
  * Ce qui est envoyé : la raison, l'espace visé, la route, l'IP et l'identifiant
- * SAISI MASQUÉ. Jamais le jeton, jamais le mot de passe : un message WhatsApp peut
+ * SAISI MASQUÉ. Jamais le jeton, jamais le mot de passe : un message Telegram peut
  * être lu par-dessus une épaule ou transféré par erreur.
  *
  * `contexte` sert aussi de clé d'anti-flot : une même source ne produit qu'une

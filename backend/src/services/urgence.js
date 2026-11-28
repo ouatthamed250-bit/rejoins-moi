@@ -12,7 +12,7 @@
 // CONSÉQUENCE ASSUMÉE sur l'hébergeur (plan gratuit à disque éphémère) : après un
 // redéploiement, le drapeau repart à « inactif ». C'est le sens de la sécurité —
 // le site ne peut pas rester bloqué à cause d'un fichier oublié — et l'admin le
-// réactive en deux clics s'il le faut. L'alerte WhatsApp, elle, garde la trace de
+// réactive en deux clics s'il le faut. L'alerte Telegram, elle, garde la trace de
 // chaque activation.
 //
 // L'état est lu UNE FOIS au chargement du module, puis tenu en mémoire et réécrit

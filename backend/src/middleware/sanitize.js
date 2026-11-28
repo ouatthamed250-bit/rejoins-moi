@@ -22,7 +22,7 @@
 // une balise), et il ne remplace pas l'échappement de sortie — qui reste la
 // dernière ligne de défense.
 
-// Alerte WhatsApp : une balise active ou un opérateur NoSQL dans un corps de
+// Alerte Telegram : une balise active ou un opérateur NoSQL dans un corps de
 // requête n'est pas une faute de frappe, c'est une tentative. Prévenir vaut mieux
 // que nettoyer en silence (fire-and-forget : voir services/alertes.js).
 import { envoyerAlerte, ipAppelant } from '../services/alertes.js';
@@ -45,7 +45,7 @@ const CARACTERES_CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 /**
  * Motifs révélateurs d'une TENTATIVE (pas d'une simple saisie maladroite) :
  * balise active, gestionnaire d'événement, schéma d'URL actif, ou opérateur NoSQL
- * (`$ne`, `$gt`, `$where`…). C'est cette liste qui déclenche l'alerte WhatsApp.
+ * (`$ne`, `$gt`, `$where`…). C'est cette liste qui déclenche l'alerte Telegram.
  */
 const MOTIFS_DANGEREUX = [
   {

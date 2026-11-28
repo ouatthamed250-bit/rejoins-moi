@@ -72,7 +72,7 @@ import { limiteurAuth } from '../middleware/rateLimit.js';
 import { normalizePhone, escapeRegex } from '../utils/validators.js';
 import { getUnlockFee, getCurrency } from '../services/cinetpay.js';
 import { anonymiserOuSupprimerCompte } from '../services/suppressionCompte.js';
-// Panneau d'urgence (coupe-circuit du site) et alertes WhatsApp : les deux gestes
+// Panneau d'urgence (coupe-circuit du site) et alertes Telegram : les deux gestes
 // de sécurité ACTIVE du back-office (voir services/urgence.js et services/alertes.js).
 import {
   etatUrgence,
@@ -196,7 +196,7 @@ router.get(
  * l'encaissement mobile money. C'est un geste de crise, pas un mode de
  * maintenance ordinaire ; l'écran demande une confirmation explicite.
  *
- * L'alerte WhatsApp part SYSTÉMATIQUEMENT (`delaiAntiFlotMs: 0`) : couper le site
+ * L'alerte Telegram part SYSTÉMATIQUEMENT (`delaiAntiFlotMs: 0`) : couper le site
  * doit laisser une trace sur le téléphone de l'administrateur, même s'il l'a
  * déclenché lui-même (c'est aussi la preuve en cas de jeton admin volé).
  */

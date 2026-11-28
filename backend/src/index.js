@@ -21,7 +21,7 @@ import helmet from 'helmet';
 
 import { connectDB, isDbReady, etatBase } from './config/db.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
-// Détection des tentatives d'injection (alerte WhatsApp) et coupe-circuit global.
+// Détection des tentatives d'injection (alerte Telegram) et coupe-circuit global.
 import { detecterInjections } from './middleware/sanitize.js';
 import { bloquerSiUrgence } from './middleware/modeUrgence.js';
 
@@ -165,7 +165,7 @@ const ROUTES_PHOTOS = ['/api/users', '/api/establishments'];
 app.use(ROUTES_PHOTOS, express.json({ limit: '3mb', verify: conserverRawBody }));
 app.use(express.json({ limit: '1mb', verify: conserverRawBody }));
 
-// ── Détection des tentatives d'injection (alerte WhatsApp, 29/11) ──
+// ── Détection des tentatives d'injection (alerte Telegram, 29/11) ──
 // APRÈS l'analyse du corps (sinon `req.body` serait vide) et AVANT les routes :
 // un `$ne` glissé dans un champ non déclaré, ou un `<script>` dans un texte libre,
 // est signalé sur le téléphone de l'administrateur. Le middleware n'altère pas la

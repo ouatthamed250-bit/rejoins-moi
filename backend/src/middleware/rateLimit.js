@@ -31,7 +31,7 @@
 //   AUTH_RATE_WINDOW_MS  (défaut 60000)  : taille de la fenêtre en millisecondes
 
 import { normalizePhone } from '../utils/validators.js';
-// Alerte WhatsApp (services/alertes.js) : prévient l'administrateur qu'un plafond
+// Alerte Telegram (services/alertes.js) : prévient l'administrateur qu'un plafond
 // vient d'être atteint. Appelée SANS `await` (fire-and-forget) : une alerte lente
 // ne doit jamais retarder la réponse 429.
 import { envoyerAlerte, masquerNumero } from '../services/alertes.js';
@@ -91,7 +91,7 @@ function delaiAvantLiberation(historique, max, fenetreMs, maintenant) {
 }
 
 /**
- * Réponse 429 commune aux deux plafonds (+ alerte WhatsApp).
+ * Réponse 429 commune aux deux plafonds (+ alerte Telegram).
  *
  * L'alerte est dédupliquée par IP et par portée (`cle`) : un attaquant qui insiste
  * ne produit pas une alerte par requête — sans quoi le téléphone de

@@ -35,7 +35,7 @@ import agentsRouter from './routes/agents.js';
 import adminRouter from './routes/admin.js';
 import { isPaymentConfigured, getUnlockFee } from './services/cinetpay.js';
 import { etatNotifications, cleVapidPublique } from './services/notifications.js';
-// Sécurité ACTIVE (29/11) : alertes WhatsApp et état du coupe-circuit.
+// Sécurité ACTIVE (29/11) : alertes Telegram et état du coupe-circuit.
 import { etatAlertes } from './services/alertes.js';
 import { etatUrgence, fichierEtatUrgence } from './services/urgence.js';
 import {
@@ -268,8 +268,8 @@ app.get('/api/health', (req, res) => {
     // Sécurité ACTIVE (29/11) :
     //  • `modeUrgence` indique si le site est coupé (et depuis quand) — information
     //    publique par nature : tout visiteur reçoit déjà le 503 correspondant ;
-    //  • `alertes` dit si le canal WhatsApp est prêt. Ni la clé CallMeBot ni le
-    //    numéro complet n'y figurent (seulement les 4 derniers chiffres).
+    //  • `alertes` dit si le canal Telegram est prêt. Ni le jeton du robot ni la
+    //    conversation complète n'y figurent (seulement les 4 derniers chiffres).
     securite: {
       modeUrgence: etatUrgence(),
       alertes: etatAlertes(),
@@ -329,9 +329,9 @@ async function demarrer() {
           : 'non configuré (déblocage contact -> HTTP 501)'}`
     );
     // Sécurité ACTIVE : deux lignes de plus au démarrage, pour savoir tout de suite
-    // si les alertes WhatsApp sont branchées et si le site a été coupé avant le
+    // si les alertes Telegram sont branchées et si le site a été coupé avant le
     // redémarrage (état relu depuis backend/data/urgence.json).
-    console.log(`  ▸ Alertes WhatsApp : ${etatAlertes().pret ? `prêtes (${etatAlertes().destinataire})` : 'NON configurées (WHATSAPP_ALERT_PHONE / _APIKEY)'}`);
+    console.log(`  ▸ Alertes Telegram : ${etatAlertes().pret ? `prêtes (${etatAlertes().destinataire})` : 'NON configurées (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)'}`);
     const urgence = etatUrgence();
     console.log(
       `  ▸ Mode urgence : ${urgence.actif ? `ACTIF depuis ${urgence.declencheLe || '—'}` : 'inactif'} (état : ${fichierEtatUrgence()})`

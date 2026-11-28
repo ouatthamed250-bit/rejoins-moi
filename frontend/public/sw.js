@@ -383,6 +383,16 @@
 //       sans recharger la page. Nouveau nom de cache obligatoire : un poste déjà
 //       ouvert doit recevoir le bundle Admin.jsx corrigé, sinon il garderait
 //       l’ancien bouton cassé.
+// v48 : alertes de sécurité basculées sur Telegram (29/11).
+//       • CallMeBot ne répondait plus : aucun message WhatsApp n’arrivait, et la
+//         mise en service des alertes restait bloquée. Le serveur envoie désormais
+//         chaque alerte par l’API Bot de Telegram (TELEGRAM_BOT_TOKEN /
+//         TELEGRAM_CHAT_ID), avec le même anti-flot et le même silence en cas
+//         d’échec — une alerte ne doit jamais ralentir ni casser une requête.
+//       • Rien ne change à l’écran, mais le nom de cache change quand même : le
+//         service worker doit être relu par les postes déjà installés, sinon
+//         l’application continuerait de servir une coquille d’une version
+//         précédente et le numéro de version affiché mentirait.
 // v47 : sécurité active — alertes WhatsApp et panneau d’urgence (29/11).
 //       • Le serveur prévient l’administrateur sur WhatsApp (CallMeBot, gratuit)
 //         dès qu’une attaque est détectée : plafond de tentatives atteint, jeton
@@ -393,7 +403,7 @@
 //         le rouvre. Admin.jsx et utils/api/admin.js changent (nouvelle empreinte
 //         index-*.js) : nouveau nom de cache obligatoire, sinon un poste déjà
 //         ouvert garderait l’ancien back-office, sans le bouton d’urgence.
-const VERSION = 'v47';
+const VERSION = 'v48';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

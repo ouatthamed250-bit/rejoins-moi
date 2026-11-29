@@ -22,7 +22,10 @@
 //     utilisateurs n'est jamais détruit), sauf les fiches créées par la personne,
 //     qui lui appartiennent et sont réellement supprimées ;
 //   • dépôts et abonnements sont CONSERVÉS (montants, références, dates), seuls
-//     les numéros de payeur sont retirés.
+//     les numéros de payeur sont retirés ;
+//   • l'abonnement aux notifications PUSH est SUPPRIMÉ : il désigne un appareil
+//     (endpoint + clés du navigateur), pas une écriture comptable — il n'a aucune
+//     raison de survivre au compte qu'il notifiait.
 //
 // GARDE-FOU : un compte administrateur ne peut pas être effacé (il faut d'abord
 // retirer le rôle depuis le back-office), sinon on peut se verrouiller dehors.
@@ -35,6 +38,7 @@ import Establishment from '../models/Establishment.js';
 import Job from '../models/Job.js';
 import Depot from '../models/Depot.js';
 import Subscription from '../models/Subscription.js';
+import AbonnementPush from '../models/AbonnementPush.js';
 import { ApiError } from '../middleware/errorHandler.js';
 
 /** Nom public affiché à la place de l'identité effacée (avis, annonces). */
@@ -61,6 +65,7 @@ export const PREFIXE_TELEPHONE_SUPPRIME = 'supprime_';
  *   fichesSupprimees: number,
  *   depotsConserves: number,
  *   abonnementsConserves: number,
+ *   notificationsPushSupprimees: number,
  * }>}
  * @throws {ApiError} 404 compte introuvable, 409 compte administrateur
  */
@@ -99,6 +104,10 @@ export async function anonymiserOuSupprimerCompte(userId) {
       fichesSupprimees: 0,
       depotsConserves: await Depot.countDocuments({ userId: id }),
       abonnementsConserves: await Subscription.countDocuments({ userId: id }),
+      // Un compte déjà supprimé peut encore traîner un abonnement push (état
+      // hérité d'avant ce correctif) : on le retire ici, la fonction reste
+      // idempotente ET réparatrice.
+      notificationsPushSupprimees: (await AbonnementPush.deleteOne({ user: id })).deletedCount,
     };
   }
 
@@ -214,7 +223,13 @@ export async function anonymiserOuSupprimerCompte(userId) {
   // `userId` (qui reste, vers le compte désormais pseudonymisé).
   const abonnementsConserves = await Subscription.countDocuments({ userId: id });
 
-  // ── 5) Le compte lui-même ─────────────────────────────────────────────────
+  // ── 5) Notifications push : SUPPRIMÉES (seule donnée non conservée) ────────
+  // L'abonnement contient l'endpoint du service de push de l'appareil et ses clés
+  // de chiffrement : c'est un identifiant d'appareil. Le laisser en place, c'est
+  // continuer à notifier quelqu'un qui a demandé la suppression de son compte.
+  const notificationsPushSupprimees = (await AbonnementPush.deleteOne({ user: id })).deletedCount;
+
+  // ── 6) Le compte lui-même ─────────────────────────────────────────────────
   user.telephone = telephoneAnonyme;
   user.nom = NOM_COMPTE_SUPPRIME;
   user.prenom = '';
@@ -266,6 +281,7 @@ export async function anonymiserOuSupprimerCompte(userId) {
     fichesSupprimees: idsFichesSupprimees.length,
     depotsConserves,
     abonnementsConserves,
+    notificationsPushSupprimees,
   };
 }
 

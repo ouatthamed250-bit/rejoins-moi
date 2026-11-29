@@ -29,7 +29,8 @@
     "verifier:poids-listes": "node scripts/verifier-poids-listes.js",
     "mesurer:capacite": "node scripts/mesurer-capacite.js",
     "auditer:tests": "node scripts/auditer-tests.js",
-    "auditer:comptes": "node scripts/audit-comptes.js"
+    "auditer:comptes": "node scripts/audit-comptes.js",
+    "nettoyer:push": "node scripts/nettoyer-abonnements-push.js"
   },
   "engines": {
     "node": ">=20"

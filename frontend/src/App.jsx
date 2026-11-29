@@ -36,9 +36,14 @@
 //    ouvre les réponses écrites de config/faq.js. Montée elle aussi hors des
 //    routes (donc sur toutes les pages, sauf le back-office), elle ne fait aucun
 //    appel réseau et se pose sur la hauteur mesurée du bloc du bas.
+//  - <NavigationDepuisNotification /> (29/11) écoute le service worker : quand
+//    l'utilisateur touche une notification push, le worker ramène l'app au premier
+//    plan et envoie `{ type: 'NAVIGATE', url }`. Ce composant traduit ce message
+//    en `navigate(url)` : on arrive sur /messages sans recharger la page (avant,
+//    `client.navigate()` relançait toute l'app et l'écran restait figé).
 
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { lazy, Suspense } from 'react';
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
 import { AuthProvider } from './context/AuthContext.jsx';
 
 import BottomNav from './components/BottomNav.jsx';
@@ -130,6 +135,10 @@ function Structure() {
   // contenu (z-index négatif) : un fond blanc ici le masquerait.
   return (
     <div className="min-h-full">
+      {/* Navigation demandée par une notification push : aucun rendu, seulement
+          un écouteur du service worker (voir NavigationDepuisNotification). */}
+      <NavigationDepuisNotification />
+
       {/* Bandeau « nouvelle version » : premier enfant, hors du flux visuel (fixed).
           Il doit pouvoir apparaître au-dessus de n'importe quel écran, y compris la
           fiche établissement qui n'a ni barre du haut ni navigation basse. */}
@@ -196,6 +205,68 @@ function Structure() {
   );
 }
 
+/**
+ * Traduit en navigation React le message envoyé par le service worker quand
+ * l'utilisateur touche une notification push.
+ *
+ * Pourquoi ce détour : `client.navigate()` (utilisé jusqu'à la v48 dans sw.js)
+ * rechargeait la page entière — l'app restait figée le temps du démarrage, puis
+ * arrivait sur /messages. Ici, l'application est déjà en mémoire : un simple
+ * `navigate` change d'écran en une frame. Le worker, lui, s'occupe du focus et de
+ * l'URL (voir notificationclick) ; ce composant ne fait QUE router.
+ */
+function NavigationDepuisNotification() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+
+    function surMessage(event) {
+      const donnees = event.data;
+      if (!donnees || donnees.type !== 'NAVIGATE') return;
+      const chemin = cheminDeNavigation(donnees.url);
+      if (chemin) navigate(chemin);
+    }
+
+    navigator.serviceWorker.addEventListener('message', surMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', surMessage);
+  }, [navigate]);
+
+  return null;
+}
+
+/**
+ * Chemin exploitable par React Router à partir de ce que le worker envoie.
+ *
+ * Le worker actuel envoie déjà « /messages » (relatif à la base de déploiement).
+ * Par sécurité — ancien worker encore actif, URL absolue — on accepte aussi une
+ * URL complète de la même origine, et on retire le préfixe « /rejoins-moi » :
+ * `navigate('/rejoins-moi/messages')` ne correspondrait à aucune route, puisque
+ * le routeur applique déjà son `basename`. Une URL d'un autre site est refusée.
+ */
+function cheminDeNavigation(cible) {
+  const brut = String(cible || '').trim();
+  if (!brut) return null;
+
+  let chemin = brut;
+  try {
+    if (/^https?:\/\//i.test(brut)) {
+      const url = new URL(brut);
+      if (url.origin !== window.location.origin) return null;
+      chemin = url.pathname;
+    }
+  } catch {
+    return null;
+  }
+
+  const base = String(import.meta.env?.BASE_URL || '/').replace(/\/+$/, '');
+  if (base && (chemin === base || chemin.startsWith(`${base}/`))) {
+    chemin = chemin.slice(base.length) || '/';
+  }
+  if (!chemin.startsWith('/')) chemin = `/${chemin}`;
+  return chemin;
+}
+
 /** Réexport pratique pour les tests. */
-export { Structure };
+export { Structure, NavigationDepuisNotification, cheminDeNavigation };
 

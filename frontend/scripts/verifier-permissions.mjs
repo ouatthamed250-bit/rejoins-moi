@@ -15,8 +15,8 @@
 //
 // Les autorisations sont imposées par CDP (`Browser.setPermission`) : c'est le
 // navigateur lui-même qui répond, pas une simulation dans la page. La page, elle,
-// compte les appels réellement faits à `navigator.geolocation.getCurrentPosition`
-// (injection avant le chargement du script de l'application).
+// compte les appels réellement faits au GPS (`getCurrentPosition` ET
+// `watchPosition`, injectés avant le chargement du script de l'application).
 //
 // PREUVE ATTENDUE
 //   T1 refus enregistré      → 0 appel GPS, marche à suivre précise, repli carte ;
@@ -104,9 +104,24 @@ const sourceHook = readFileSync(join(RACINE, 'src', 'hooks', 'useGeolocation.js'
 const sourceBandeau = readFileSync(join(RACINE, 'src', 'components', 'PromptLocalisation.jsx'), 'utf8');
 const sourceModule = readFileSync(join(RACINE, 'src', 'utils', 'position.js'), 'utf8');
 const occurrences = (texte, motif) => (texte.match(motif) || []).length;
-const nbAppelsGps = occurrences(sourceHook, /getCurrentPosition\(/g);
+const nbAppelsGps = occurrences(sourceHook, /watchPosition\(/g);
+const nbPhotosGps = occurrences(sourceHook, /getCurrentPosition\(/g);
 
 verifier('un seul point d’appel au GPS dans tout le hook', nbAppelsGps === 1, `${nbAppelsGps} occurrence(s)`);
+verifier(
+  'la position est SUIVIE en continu, plus photographiée une seule fois au démarrage',
+  nbPhotosGps === 0,
+  `${nbPhotosGps} getCurrentPosition()`
+);
+verifier(
+  'le téléphone ne peut pas resservir une mesure de plus de 30 s',
+  sourceHook.includes('const AGE_MAX_MESURE_MS = 30 * 1000') &&
+    sourceHook.includes('maximumAge: AGE_MAX_MESURE_MS')
+);
+verifier(
+  'l’écran annonce la recherche en cours au lieu de paraître bloqué',
+  sourceBandeau.includes('Recherche de votre position…') && sourceBandeau.includes('rechercheLongue')
+);
 verifier(
   'ce point d’appel n’est atteint qu’après une décision',
   sourceHook.includes('decisionPosition(') && sourceModule.includes('export function decisionPosition')
@@ -287,10 +302,15 @@ const page = {
 const INSTRUMENTATION = `(() => {
   window.__appelsGeo = [];
   const geo = navigator.geolocation;
-  if (geo && geo.getCurrentPosition) {
-    const vrai = geo.getCurrentPosition.bind(geo);
-    geo.getCurrentPosition = function (...args) {
-      window.__appelsGeo.push(Date.now());
+  if (!geo) return;
+  // « watchPosition » est le point d'appel du hook (suivi continu) ; on garde aussi
+  // « getCurrentPosition » sous surveillance pour qu'une régression vers l'ancienne
+  // « photo au démarrage » soit comptée, donc détectée.
+  for (const nom of ['getCurrentPosition', 'watchPosition']) {
+    if (typeof geo[nom] !== 'function') continue;
+    const vrai = geo[nom].bind(geo);
+    geo[nom] = function (...args) {
+      window.__appelsGeo.push({ nom, a: Date.now() });
       return vrai(...args);
     };
   }
@@ -977,6 +997,20 @@ console.log('\n6) Refus toujours en place : l’inscription de l’établissemen
     identification && motDePasseCompte,
     `compte : ${TELEPHONE_COMPTE}`
   );
+
+  // La publication exige une case de consentement (prompt 9). Sans elle, le
+  // formulaire refuse AVANT tout appel réseau : le script doit donc la cocher,
+  // sinon il ne prouverait que la validation locale, pas l'envoi.
+  const consentement = await page.evaluer(`(() => {
+    const label = [...document.querySelectorAll('label')].find((l) =>
+      l.textContent.includes('J’accepte que ma fiche')
+    );
+    const caseACocher = label && label.querySelector('input[type="checkbox"]');
+    if (!caseACocher) return false;
+    if (!caseACocher.checked) caseACocher.click();
+    return caseACocher.checked;
+  })()`);
+  verifier('la case de consentement de publication est cochée', consentement === true);
 
   await poserApiFactice();
   await cliquer('Publier ma fiche');

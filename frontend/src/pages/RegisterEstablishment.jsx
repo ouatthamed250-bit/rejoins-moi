@@ -43,7 +43,7 @@ import GaleriePhotos from '../components/GaleriePhotos.jsx';
 import EditeurHoraires from '../components/EditeurHoraires.jsx';
 import InfoBanner from '../components/InfoBanner.jsx';
 import BarreActionFixe from '../components/BarreActionFixe.jsx';
-import { Icon } from '../components/Icons.jsx';
+import { Icon, IconLoader } from '../components/Icons.jsx';
 import TagBadge from '../components/TagBadge.jsx';
 import { api } from '../utils/api/client.js';
 import { horairesParDefaut, resumerHoraires } from '../utils/statutHoraire.js';
@@ -678,6 +678,22 @@ export default function RegisterEstablishment() {
             {position.source === 'manuel' ? ' — point que vous avez choisi' : ''}
             {position.depuisCache ? ' — dernière position enregistrée' : ''}
           </p>
+        ) : position.loading ? (
+          // Le GPS peut mettre 10-30 s à accrocher. Sans ce message, l'écran
+          // ressemble à un formulaire bloqué — et l'inscripteur croit qu'il doit
+          // toucher encore une fois « Utiliser ma position actuelle ».
+          <p
+            role="status"
+            className="mb-2 flex items-start gap-1.5 text-[11px] font-semibold text-ink-muted"
+          >
+            <IconLoader size={13} className="mt-px shrink-0" />
+            <span>
+              Recherche de votre position…
+              {position.rechercheLongue
+                ? ' Cela prend plus de temps que prévu : sortez à l’air libre, ou placez votre position sur la carte.'
+                : ''}
+            </span>
+          </p>
         ) : (
           <p className="mb-2 text-[11px] text-danger">
             {position.refuser
@@ -702,9 +718,22 @@ export default function RegisterEstablishment() {
           </p>
         )}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-ghost flex-1 py-2 text-xs" onClick={position.relancer}>
-            <Icon name="mapPin" size={15} />
-            {position.source === 'gps' ? 'Actualiser ma position' : 'Utiliser ma position actuelle'}
+          <button
+            type="button"
+            className="btn-ghost flex-1 py-2 text-xs"
+            onClick={position.relancer}
+            disabled={position.loading}
+          >
+            {position.loading ? (
+              <IconLoader size={15} />
+            ) : (
+              <Icon name="mapPin" size={15} />
+            )}
+            {position.loading
+              ? 'Recherche…'
+              : position.source === 'gps'
+                ? 'Actualiser ma position'
+                : 'Utiliser ma position actuelle'}
           </button>
           <button
             type="button"

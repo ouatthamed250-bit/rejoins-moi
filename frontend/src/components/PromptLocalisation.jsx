@@ -7,6 +7,12 @@
 // distances, et sur iPhone la relance échouait en silence (Safari exige un geste).
 //
 // Ce que fait le nouveau, selon l'état RÉEL de l'autorisation (lu par le hook) :
+//   - recherche en cours (aucune position) → « Recherche de votre position… », avec
+//                                            la carte comme issue immédiate ;
+//   - recherche en cours (position connue) → aucun bandeau : la distance est déjà
+//                                            utilisable, la mesure s'affine en silence ;
+//   - recherche en échec (GPS coupé)       → « Position introuvable », avec
+//                                            « Réessayer » et la carte ;
 //   - rien à faire (position obtenue)      → aucun bandeau ;
 //   - point choisi sur la carte            → bandeau discret qui le dit, et propose
 //                                            de revenir au GPS ;
@@ -43,7 +49,25 @@ export default function PromptLocalisation({ position, className = '' }) {
   // Bandeau affiché (ou non) selon l'état. Le nom `actif` évite d'évaluer un cas
   // après l'autre : un seul message à l'écran, jamais deux qui se contredisent.
   let bandeau = null;
-  if (position.loading) {
+  if (position.loading && !obtenue) {
+    // La recherche peut durer (le vrai GPS accroche en 10-30 s). On le DIT, au lieu
+    // de laisser un écran muet : c'est la plainte « on dirait que c'est bloqué ».
+    // L'écoute continue ; la carte reste une issue immédiate.
+    bandeau = (
+      <InfoBanner
+        variante="info"
+        titre="Recherche de votre position…"
+        className={className}
+        actions={[{ libelle: 'Choisir sur la carte', onClick: ouvrirCarte }]}
+      >
+        {position.rechercheLongue
+          ? 'Cela prend plus de temps que prévu : sortez à l’air libre, ou choisissez votre position sur la carte.'
+          : 'Le GPS du téléphone peut prendre quelques secondes. Vous pouvez aussi choisir votre position sur la carte.'}
+      </InfoBanner>
+    );
+  } else if (position.loading) {
+    // Une position (mémorisée) est déjà utilisable : on la garde à l'écran et on
+    // l'affine en silence, sans bandeau qui pousserait le contenu.
     bandeau = null;
   } else if (obtenue && !manuelle) {
     bandeau = null; // position GPS : rien à demander, rien à expliquer
@@ -92,6 +116,22 @@ export default function PromptLocalisation({ position, className = '' }) {
         ]}
       >
         {position.error || 'Le navigateur a besoin que vous touchiez « Activer » pour demander la position.'}
+      </InfoBanner>
+    );
+  } else if (position.error) {
+    // Échec sans refus enregistré : GPS coupé ou délai dépassé. Deux issues
+    // concrètes, et le message du hook dit laquelle s'applique.
+    bandeau = (
+      <InfoBanner
+        variante="alerte"
+        titre="Position introuvable"
+        className={className}
+        actions={[
+          { libelle: 'Réessayer', onClick: () => position.relancer?.() },
+          { libelle: 'Choisir sur la carte', onClick: ouvrirCarte },
+        ]}
+      >
+        {position.error}
       </InfoBanner>
     );
   } else {

@@ -403,7 +403,23 @@
 //         le rouvre. Admin.jsx et utils/api/admin.js changent (nouvelle empreinte
 //         index-*.js) : nouveau nom de cache obligatoire, sinon un poste déjà
 //         ouvert garderait l’ancien back-office, sans le bouton d’urgence.
-const VERSION = 'v48';
+// v49 : clic sur une notification et GPS au démarrage (29/11).
+//       • Le clic sur une notification RAMÈNE d'abord l'app au premier plan, puis
+//         demande au routeur d'afficher la page (message « NAVIGATE ») au lieu de
+//         la recharger (`client.navigate`) : l'écran restait figé plusieurs
+//         secondes avant d'arriver sur /messages, alors que l'app était déjà en
+//         mémoire. `openWindow` reste utilisé quand l'app est fermée (démarrage à
+//         froid normal), avec l'URL préfixée par « /rejoins-moi/ » sur Pages.
+//       • Le hook de localisation écoute désormais le GPS en continu
+//         (`watchPosition`, `maximumAge` 30 s au lieu de 60 s) : la distance se
+//         corrige quand la personne se déplace, au lieu de resservir une mesure
+//         d'il y a cinq minutes ; l'écran affiche « Recherche de votre position… »
+//         pendant l'accroche au lieu de laisser croire que tout est bloqué.
+//       • App.jsx, sw.js, hooks/useGeolocation.js et components/PromptLocalisation
+//         .jsx changent (nouvelle empreinte index-*.js) : nouveau nom de cache
+//         obligatoire, sinon un téléphone déjà installé garderait l'ancien clic
+//         bloquant et l'ancien GPS.
+const VERSION = 'v49';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];
@@ -482,6 +498,28 @@ function urlDansApplication(chemin) {
     return new URL(sansBase, PORTEE).href;
   } catch {
     return PORTEE;
+  }
+}
+
+/**
+ * Chemin d'une URL de l'application, RELATIF À SA BASE DE DÉPLOIEMENT :
+ *   « https://…/rejoins-moi/messages » -> « /messages »   (GitHub Pages)
+ *   « https://…/messages »             -> « /messages »   (racine du domaine)
+ *
+ * C'est la forme qu'attend React Router (`navigate('/messages')`, `basename`
+ * compris) dans le message NAVIGATE. Renvoie `null` pour une URL hors de
+ * l'application : un lien externe ne doit jamais être détourné vers un écran
+ * interne.
+ */
+function cheminDansApplication(url) {
+  try {
+    const cible = new URL(url, PORTEE);
+    if (cible.origin !== self.location.origin) return null;
+    if (!cible.pathname.startsWith(BASE_APPLICATION)) return null;
+    const chemin = cible.pathname.slice(BASE_APPLICATION.length);
+    return `/${chemin}`.replace(/\/+$/, '') || '/';
+  } catch {
+    return null;
   }
 }
 
@@ -893,37 +931,56 @@ self.addEventListener('push', (event) => {
 /**
  * Écouteur « notificationclick » : l'utilisateur clique sur la notification.
  * On la ferme, puis :
- *   1. si une fenêtre de l'app est déjà ouverte, on la ramène au premier plan et
- *      on la fait NAVIGUER vers la page demandée (pas de second onglet) ;
- *   2. sinon on ouvre une fenêtre sur cette page.
+ *   1. si une fenêtre de l'app est déjà ouverte, on la RAMÈNE AU PREMIER PLAN
+ *      immédiatement, puis on lui envoie `{ type: 'NAVIGATE', url }` : le routeur
+ *      React change d'écran SANS rechargement (App.jsx écoute ce message). On
+ *      n'utilise plus `client.navigate()`, qui rechargeait toute l'application :
+ *      l'écran restait figé plusieurs secondes avant d'arriver sur /messages,
+ *      alors que l'app était déjà en mémoire ;
+ *   2. sinon on ouvre une fenêtre sur cette page (le démarrage à froid de la PWA
+ *      prend un ou deux secondes : c'est le prix d'une application fermée).
  * L'URL est toujours résolue dans la portée du worker (voir urlDansApplication) :
  * « /messages » envoyé par le serveur devient « …/rejoins-moi/messages » sur
  * GitHub Pages, et « …/messages » quand l'app est à la racine du domaine.
- * Les notifications déjà affichées avant cette version portent encore une URL
- * absolue (« https://…/messages ») : elle est conservée telle quelle.
+ * Le message NAVIGATE porte, lui, le chemin RELATIF AUX ROUTES (« /messages »),
+ * la seule forme que React Router reconnaisse (voir cheminDansApplication).
  */
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = urlDansApplication(event.notification.data?.url);
+  const chemin = cheminDansApplication(url);
 
   event.waitUntil(
     (async () => {
+      // Lien externe (autre site) : comportement d'origine, nouvel onglet.
+      if (!chemin) {
+        if (clients.openWindow) return clients.openWindow(url);
+        return undefined;
+      }
+
       const fenetres = await clients.matchAll({ type: 'window', includeUncontrolled: true });
-      const dejaOuverte = fenetres.find((client) => client.url.startsWith(PORTEE));
+      // La fenêtre déjà au premier plan d'abord : c'est celle que l'utilisateur
+      // regarde, et il ne s'attend pas à ce qu'une autre soit réveillée.
+      const dejaOuverte =
+        fenetres.find((client) => client.focused && client.url.startsWith(PORTEE)) ||
+        fenetres.find((client) => client.url.startsWith(PORTEE));
 
       if (dejaOuverte) {
-        // Même page ? Un simple focus suffit ; sinon on navigue puis on focalise.
-        if (dejaOuverte.url === url) {
-          if ('focus' in dejaOuverte) return dejaOuverte.focus();
-          return undefined;
+        // 1) Focus TOUT DE SUITE : c'est le geste attendu. Attendre une
+        //    navigation donnerait l'impression d'un écran bloqué.
+        const focus = 'focus' in dejaOuverte
+          ? dejaOuverte.focus().catch(() => null)
+          : Promise.resolve(null);
+        // 2) Puis navigation DOUCE, par le routeur. `postMessage` n'impose aucun
+        //    rechargement : l'état de l'app (session, position, écrans déjà
+        //    chargés) est conservé. Le chemin est déjà relatif à la base de
+        //    déploiement, donc valable aussi sous « /rejoins-moi/ ».
+        try {
+          dejaOuverte.postMessage({ type: 'NAVIGATE', url: chemin });
+        } catch {
+          /* fenêtre très ancienne, sans postMessage : le focus reste utile */
         }
-        if ('navigate' in dejaOuverte) {
-          const navigue = await dejaOuverte.navigate(url).catch(() => null);
-          const fenetre = navigue || dejaOuverte;
-          if ('focus' in fenetre) return fenetre.focus();
-          return undefined;
-        }
-        if ('focus' in dejaOuverte) return dejaOuverte.focus();
+        await focus;
         return undefined;
       }
 

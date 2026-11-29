@@ -25,10 +25,18 @@
 //    points à plusieurs centaines de mètres, voire au-delà du kilomètre, ce qui
 //    n'a aucun sens pour « le commerce le plus proche ». On accepte donc l'accroche
 //    plus lente du vrai GPS (10-30 s) — c'est le prix d'une distance utile.
-//  - `timeout: 15000` : allongé d'autant, sinon la haute précision n'aurait pas le
-//    temps d'accrocher et échouerait plus souvent qu'avant.
-//  - `maximumAge: 60 s` : une mesure de moins d'une minute est réutilisée telle
-//    quelle (le téléphone la renvoie instantanément) ; au-delà, on re-mesure.
+//  - `watchPosition` + `maximumAge: 30 s` (v49) : une PHOTO au démarrage
+//    (`getCurrentPosition`) restait figée sur la mesure du moment, et le téléphone
+//    pouvait resservir une position vieille de cinq minutes — d'où l'impression
+//    d'« ancienne position » et des distances qui ne bougeaient plus. Un suivi
+//    continu corrige la distance quand la personne marche, et 30 s de fraîcheur
+//    maximum interdisent de présenter une mesure périmée comme actuelle.
+//  - `timeout: 30000` : laissé au vrai GPS le temps d'accrocher ; au-delà de 12 s
+//    sans mesure, l'écran affiche « Recherche de votre position… » (état
+//    `rechercheLongue`) au lieu de laisser croire que tout est bloqué.
+//  - Suivi coupé en arrière-plan (`visibilitychange`) : pas de GPS allumé pour un
+//    écran éteint ; il repart au retour dans l'app, et la position affichée est
+//    alors rafraîchie même si une mesure mémorisée existait.
 //  - `coords.accuracy` est désormais LU : au-delà de 500 m, la position est
 //    conservée mais l'utilisateur est averti (« position approximative ») — voir
 //    le callback de succès. Une mauvaise mesure n'est jamais présentée comme sûre.
@@ -48,12 +56,57 @@ import {
   surPosition,
 } from '../utils/position.js';
 
+/** Délai laissé au téléphone pour rendre une mesure (`watchPosition`). */
+const DELAI_MESURE_MS = 30000;
+/** Au-delà, l'écran annonce que la recherche prend du temps (sans l'interrompre). */
+const DELAI_RECHERCHE_LENTE_MS = 12000;
+/** Déplacement (m) à partir duquel une nouvelle mesure remplace la précédente. */
+const DISTANCE_MAJ_METRES = 20;
+/** Fraîcheur maximale acceptée d'une mesure réutilisée par le téléphone. */
+const AGE_MAX_MESURE_MS = 30 * 1000;
+
+/**
+ * Point d'appel UNIQUE au GPS du module (`watchPosition`).
+ *
+ * Même `watchPosition` sert au calibrage d'une fiche ET à la position de
+ * l'utilisateur : un seul endroit à corriger si un constructeur se comporte mal,
+ * et une seule ligne à auditer pour savoir QUAND le téléphone est sollicité.
+ * `maximumAge` n'est jamais laissé au hasard : 0 pour un point de fiche (mesure
+ * neuve exigée), 30 s pour l'utilisateur (assez frais pour une distance).
+ */
+function suivrePosition(succes, echec, options) {
+  return navigator.geolocation.watchPosition(succes, echec, options);
+}
+
+/** Arrête un suivi rendu par `suivrePosition` (sans erreur si déjà arrêté). */
+function arreterSuivi(veille) {
+  if (veille != null && typeof navigator !== 'undefined' && navigator.geolocation) {
+    navigator.geolocation.clearWatch(veille);
+  }
+}
+
+/**
+ * Distance approchée en mètres entre deux points (formule équirectangulaire :
+ * l'écart avec la vraie distance est négligeable à l'échelle d'un quartier).
+ * Sert uniquement à ignorer les micro-variations du GPS (bruit de quelques mètres)
+ * pour ne pas réécrire la position mémorisée à chaque seconde.
+ */
+function distanceMetres(a, b) {
+  const RAYON_TERRE = 6371000;
+  const rad = (deg) => (deg * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const latMoy = rad((a.lat + b.lat) / 2);
+  const x = dLng * Math.cos(latMoy);
+  return Math.sqrt(dLat * dLat + x * x) * RAYON_TERRE;
+}
+
 /**
  * Calibrage GPS — la position EXACTE d'un commerce, pas celle de l'utilisateur.
  *
- * `getCurrentPosition` rend la PREMIÈRE mesure disponible : sur un téléphone qui
- * vient de s'allumer, c'est souvent la position réseau (plusieurs centaines de
- * mètres d'erreur), et c'est ce point-là qui se retrouve dans une fiche. En écoutant
+ * La PREMIÈRE mesure rendue par le téléphone est souvent la position réseau
+ * (plusieurs centaines de mètres d'erreur), et c'est ce point-là qui se retrouve
+ * dans une fiche. En écoutant
  * en continu (`watchPosition`) pendant dix secondes, le vrai GPS a le temps
  * d'accrocher les satellites et d'affiner — on ne garde que la mesure au plus petit
  * `coords.accuracy` (le rayon d'incertitude annoncé par le téléphone), et non la
@@ -88,7 +141,7 @@ export function calibrerPositionGps(dureeMs = 10000) {
     let minuteur = null;
 
     function arreter() {
-      if (veille != null) navigator.geolocation.clearWatch(veille);
+      if (veille != null) arreterSuivi(veille);
       if (minuteur != null) clearTimeout(minuteur);
       veille = null;
       minuteur = null;
@@ -102,7 +155,7 @@ export function calibrerPositionGps(dureeMs = 10000) {
     }
 
     try {
-      veille = navigator.geolocation.watchPosition(
+      veille = suivrePosition(
         (pos) => {
           if (termine) return;
           const { latitude, longitude, accuracy } = pos.coords;
@@ -152,7 +205,8 @@ export function calibrerPositionGps(dureeMs = 10000) {
  * @param {{ auto?: boolean }} [options] `auto: false` = ne rien demander au montage
  *   (l'écran pilote lui-même la demande).
  * @returns {{ lat: number|null, lng: number|null, position: {lat:number,lng:number}|null,
- *   loading: boolean, error: string|null, depuisCache: boolean, refuser: boolean,
+ *   loading: boolean, rechercheLongue: boolean, error: string|null, depuisCache: boolean,
+ *   refuser: boolean,
  *   permission: 'granted'|'denied'|'prompt'|'inconnue', demandeRequise: boolean,
  *   gesteRequis: boolean, source: 'gps'|'manuel'|null, ageMinutes: number|null,
  *   precisionMetres: number|null, precisionFaible: boolean,
@@ -177,6 +231,10 @@ export function useGeolocation({ auto = true } = {}) {
     return brute != null && Number.isFinite(Number(brute)) ? Math.round(Number(brute)) : null;
   });
   const [loading, setLoading] = useState(false);
+  // `rechercheLongue` : l'écoute dure plus de douze secondes sans mesure. L'écran
+  // peut alors dire pourquoi (ciel masqué, intérieur) au lieu de laisser tourner un
+  // indicateur muet — l'écoute, elle, continue.
+  const [rechercheLongue, setRechercheLongue] = useState(false);
   const [error, setError] = useState(null);
   const [depuisCache, setDepuisCache] = useState(Boolean(memoireInitiale));
   // `refuser` = refus ENREGISTRÉ par le navigateur : l'écran donne la marche à suivre.
@@ -189,11 +247,46 @@ export function useGeolocation({ auto = true } = {}) {
   const monte = useRef(true);
   const positionRef = useRef(position);
   positionRef.current = position;
+  // Origine de la position affichée : `'manuel'` interdit tout remplacement
+  // automatique par une mesure GPS (l'utilisateur a choisi son point, souvent
+  // parce que le GPS se trompait de quartier).
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  // Suivi GPS en cours (`watchPosition`) : une seule écoute à la fois, sinon deux
+  // appels rapprochés (montage + retour d'autorisation) doubleraient les requêtes.
+  const veilleRef = useRef(null);
+  const minuteurLentRef = useRef(null);
+  const precisionRef = useRef(precisionMetres);
+  precisionRef.current = precisionMetres;
+
+  /** Coupe le minuteur « la recherche prend du temps » et retombe sur l'état normal. */
+  const arreterMinuteurLent = useCallback(() => {
+    if (minuteurLentRef.current != null) {
+      clearTimeout(minuteurLentRef.current);
+      minuteurLentRef.current = null;
+    }
+    setRechercheLongue(false);
+  }, []);
 
   /**
-   * Demande la position au téléphone. C'est le SEUL appel à `getCurrentPosition`
-   * du module : il n'est déclenché que par une décision explicite (autorisation
-   * déjà accordée) ou par un geste de l'utilisateur.
+   * Arrête le suivi GPS : écran en arrière-plan, point choisi sur la carte,
+   * position oubliée, ou relance. `loading` retombe — plus personne n'attend de
+   * mesure, et le téléphone n'a aucune raison de garder le GPS allumé.
+   */
+  const arreterVeille = useCallback(() => {
+    arreterSuivi(veilleRef.current);
+    veilleRef.current = null;
+    arreterMinuteurLent();
+    setLoading(false);
+  }, [arreterMinuteurLent]);
+
+  /**
+   * Démarre l'écoute GPS (`watchPosition`). Avec `calibrerPositionGps`, c'est l'un
+   * des deux seuls points d'appel du module — tous deux passent par `suivrePosition`.
+   *
+   * Pourquoi un suivi et non une photo : voir l'en-tête. L'écoute n'est ouverte
+   * qu'après une décision explicite (autorisation déjà accordée) ou un geste de
+   * l'utilisateur, et une seule à la fois.
    */
   const demander = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -202,74 +295,114 @@ export function useGeolocation({ auto = true } = {}) {
       setLoading(false);
       return;
     }
+    if (veilleRef.current != null) return; // une écoute est déjà en cours
 
     setLoading(true);
     setError(null);
+    setRechercheLongue(false);
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (!monte.current) return;
-        const { latitude, longitude, accuracy } = pos.coords;
-        const memorisee = enregistrerPosition(latitude, longitude, 'gps', accuracy);
-        setPosition({ lat: latitude, lng: longitude });
-        setSource('gps');
-        setAgeMinutes(memorisee?.ageMinutes ?? 0);
-        setPrecisionMetres(Number.isFinite(accuracy) ? Math.round(accuracy) : null);
-        setDepuisCache(false);
-        setRefuser(false);
-        setGesteRequis(false);
-        setPermission('granted');
-        setDemandeRequise(false);
-        setLoading(false);
-        // Contrôle de précision, APRÈS le succès : la position est conservée (mieux
-        // vaut une distance annoncée comme approximative qu'aucune distance), mais on
-        // dit à l'utilisateur à quel point elle est incertaine, et comment faire mieux.
-        // `accuracy` est le rayon d'incertitude en mètres annoncé par le téléphone.
-        if (accuracy && accuracy > 500) {
-          setError(
-            `Position approximative (±${Math.round(accuracy)} m). ` +
-              `Pour plus de précision, essayez à l'extérieur ou choisissez votre position sur la carte.`
-          );
-        }
-      },
-      async (err) => {
-        if (!monte.current) return;
-        setLoading(false);
-        if (err.code === 1) {
-          // PERMISSION_DENIED. Deux causes très différentes, à ne pas confondre :
-          // soit le refus est ENREGISTRÉ (il faut passer par les réglages du site),
-          // soit le navigateur exige un geste (Safari) et l'appel automatique vient
-          // d'échouer en silence — dire « refusé » serait alors un mensonge.
-          const etat = await etatPermissionGeo();
+    // Le GPS peut accrocher tard (10-30 s à l'extérieur). Au bout de douze
+    // secondes, l'écran le DIT au lieu de laisser croire à un blocage ; l'écoute,
+    // elle, continue : couper ici perdrait la mesure qui allait arriver.
+    minuteurLentRef.current = setTimeout(() => {
+      if (monte.current) setRechercheLongue(true);
+    }, DELAI_RECHERCHE_LENTE_MS);
+
+    try {
+      veilleRef.current = suivrePosition(
+        (pos) => {
           if (!monte.current) return;
-          setPermission(etat);
-          if (etat === 'denied') {
-            setRefuser(true);
-            setGesteRequis(false);
-            setError("Localisation refusée pour ce site. Aucune distance n'est affichée tant qu'elle n'est pas autorisée.");
-          } else {
-            setRefuser(false);
-            setGesteRequis(true);
-            setError("Touchez « Activer » : le navigateur doit vous demander l'autorisation avant de donner la position.");
+          const { latitude, longitude, accuracy } = pos.coords;
+          const precise = Number.isFinite(accuracy) ? Math.round(accuracy) : null;
+          const precedente = positionRef.current;
+
+          // Mise à jour UTILE seulement : première mesure, déplacement réel, ou
+          // précision nettement meilleure (le GPS vient d'accrocher). Sans ce
+          // filtre, le suivi réécrirait la position (et le stockage) à chaque
+          // seconde pour des variations de quelques mètres.
+          const deplacement = precedente
+            ? distanceMetres(precedente, { lat: latitude, lng: longitude })
+            : Infinity;
+          const plusPrecis =
+            precise != null &&
+            (precisionRef.current == null || precise < precisionRef.current * 0.8);
+          if (precedente && deplacement < DISTANCE_MAJ_METRES && !plusPrecis) {
+            // Position toujours juste : l'écoute reste ouverte pour capter un
+            // déplacement futur, mais on ne réécrit rien.
+            setLoading(false);
+            arreterMinuteurLent();
+            return;
           }
+
+          const memorisee = enregistrerPosition(latitude, longitude, 'gps', accuracy);
+          setPosition({ lat: latitude, lng: longitude });
+          setSource('gps');
+          setAgeMinutes(memorisee?.ageMinutes ?? 0);
+          setPrecisionMetres(precise);
+          setDepuisCache(false);
+          setRefuser(false);
+          setGesteRequis(false);
+          setPermission('granted');
+          setDemandeRequise(false);
+          setLoading(false);
+          arreterMinuteurLent();
+          // Contrôle de précision, APRÈS le succès : la position est conservée (mieux
+          // vaut une distance annoncée comme approximative qu'aucune distance), mais on
+          // dit à l'utilisateur à quel point elle est incertaine, et comment faire mieux.
+          // `accuracy` est le rayon d'incertitude en mètres annoncé par le téléphone.
+          setError(
+            accuracy && accuracy > 500
+              ? `Position approximative (±${Math.round(accuracy)} m). ` +
+                  `Pour plus de précision, essayez à l'extérieur ou choisissez votre position sur la carte.`
+              : null
+          );
+        },
+        async (err) => {
+          if (!monte.current) return;
+          if (err?.code === 1) {
+            // PERMISSION_DENIED. Deux causes très différentes, à ne pas confondre :
+            // soit le refus est ENREGISTRÉ (il faut passer par les réglages du site),
+            // soit le navigateur exige un geste (Safari) et l'appel automatique vient
+            // d'échouer en silence — dire « refusé » serait alors un mensonge.
+            arreterVeille();
+            const etat = await etatPermissionGeo();
+            if (!monte.current) return;
+            setPermission(etat);
+            if (etat === 'denied') {
+              setRefuser(true);
+              setGesteRequis(false);
+              setError("Localisation refusée pour ce site. Aucune distance n'est affichée tant qu'elle n'est pas autorisée.");
+            } else {
+              setRefuser(false);
+              setGesteRequis(true);
+              setError("Touchez « Activer » : le navigateur doit vous demander l'autorisation avant de donner la position.");
+            }
+            setDemandeRequise(true);
+            return;
+          }
+          // 2 = POSITION_UNAVAILABLE (GPS coupé), 3 = délai dépassé : rien d'inventé,
+          // on le dit. L'écoute est arrêtée : la garder ouverte ne ferait qu'allumer
+          // le GPS sans résultat, et l'utilisateur a deux issues à l'écran
+          // (« Réessayer », « Choisir sur la carte »).
+          arreterVeille();
+          setGesteRequis(false);
+          setError(
+            err?.code === 3
+              ? 'Le téléphone met trop de temps à trouver la position. Sortez à l’air libre, puis réessayez — ou choisissez votre position sur la carte.'
+              : 'Localisation indisponible. Vérifiez que la localisation est activée sur le téléphone.'
+          );
           setDemandeRequise(true);
-          return;
-        }
-        // 2 = POSITION_UNAVAILABLE (GPS coupé), 3 = TIMEOUT : rien d'inventé, on le dit.
-        setGesteRequis(false);
-        setError(
-          err.code === 3
-            ? 'Le téléphone met trop de temps à trouver la position. Réessayez à l’extérieur.'
-            : 'Localisation indisponible. Vérifiez que la localisation est activée sur le téléphone.'
-        );
-        setDemandeRequise(true);
-      },
-      // Haute précision + délai allongé : voir l'en-tête du module. Un `maximumAge`
-      // d'une minute laisse le téléphone réutiliser une mesure fraîche au lieu de
-      // relancer une accroche GPS à chaque écran.
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60 * 1000 }
-    );
-  }, []);
+        },
+        // Haute précision (voir l'en-tête) ; 30 s de fraîcheur maximum pour ne
+        // jamais présenter une mesure périmée comme la position actuelle.
+        { enableHighAccuracy: true, timeout: DELAI_MESURE_MS, maximumAge: AGE_MAX_MESURE_MS }
+      );
+    } catch (err) {
+      arreterVeille();
+      setError(err?.message || 'Impossible de démarrer la recherche de position.');
+      setDemandeRequise(true);
+    }
+  }, [arreterMinuteurLent, arreterVeille]);
 
   /**
    * Relit l'autorisation et en tire la conduite à tenir. Appelée au montage, quand
@@ -283,9 +416,11 @@ export function useGeolocation({ auto = true } = {}) {
     const decision = decisionPosition(etat);
     setDemandeRequise(decision.actionRequise);
     setRefuser(decision.refus);
-    if (decision.demanderMaintenant && !positionRef.current) {
-      // `positionRef` évite de relancer une mesure alors qu'une position (mémoire
-      // récente ou point choisi sur la carte) est déjà utilisable.
+    if (decision.demanderMaintenant && sourceRef.current !== 'manuel') {
+      // Une position mémorisée peut être affichée tout de suite, mais elle ne doit
+      // plus empêcher une mesure NEUVE (v49) : c'était cette « photo » d'il y a
+      // jusqu'à cinq minutes qui donnait l'impression d'une ancienne position.
+      // Exception : un point CHOISI sur la carte n'est jamais remplacé par le GPS.
       demander();
     } else if (!decision.actionRequise) {
       setGesteRequis(false);
@@ -295,7 +430,12 @@ export function useGeolocation({ auto = true } = {}) {
 
   /** Point choisi par l'utilisateur sur la carte : un choix, pas une mesure. */
   const choisirPosition = useCallback((lat, lng) => {
+    // Le GPS n'a plus rien à dire : l'utilisateur a désigné SON point (souvent
+    // parce que la mesure tombait dans le mauvais quartier). On coupe le suivi.
+    arreterVeille();
     const memorisee = enregistrerPosition(lat, lng, 'manuel');
+    positionRef.current = { lat: Number(lat), lng: Number(lng) };
+    sourceRef.current = 'manuel';
     setPosition({ lat: Number(lat), lng: Number(lng) });
     setSource('manuel');
     setAgeMinutes(0);
@@ -305,26 +445,32 @@ export function useGeolocation({ auto = true } = {}) {
     setDemandeRequise(false);
     setError(null);
     return memorisee;
-  }, []);
+  }, [arreterVeille]);
 
   /** L'utilisateur ne veut (ou ne peut) plus utiliser sa position : on l'oublie. */
   const oublier = useCallback(() => {
+    arreterVeille();
     oublierPosition();
+    positionRef.current = null;
+    sourceRef.current = null;
     setPosition(null);
     setSource(null);
     setAgeMinutes(null);
     setPrecisionMetres(null);
     setDepuisCache(false);
-  }, []);
+  }, [arreterVeille]);
 
   /**
-   * Force une nouvelle mesure GPS : vide le cache mémorisé puis relance
-   * `getCurrentPosition`. Utilisé par le bouton "Actualiser ma position" des
-   * écrans de liste, afin que la distance soit recalculée sur la position
+   * Force une NOUVELLE mesure GPS : vide le cache mémorisé, coupe le suivi en
+   * cours puis en ouvre un neuf. Utilisé par le bouton « Actualiser ma position »
+   * des écrans de liste, afin que la distance soit recalculée sur la position
    * actuelle de l'utilisateur et non sur une position datant jusqu'à 5 min.
    */
   const actualiser = useCallback(async () => {
+    arreterVeille();
     oublierPosition();
+    positionRef.current = null;
+    sourceRef.current = null;
     setPosition(null);
     setSource(null);
     setAgeMinutes(null);
@@ -332,7 +478,7 @@ export function useGeolocation({ auto = true } = {}) {
     setDepuisCache(false);
     setError(null);
     demander();
-  }, [demander]);
+  }, [arreterVeille, demander]);
 
   useEffect(() => {
     monte.current = true;
@@ -342,7 +488,7 @@ export function useGeolocation({ auto = true } = {}) {
       // Décision du montage : autorisation connue → on agit ; demande à faire ou
       // refus enregistré → message + bouton, et AUCUN appel automatique.
       const decision = decisionPosition(await rafraichirPermission());
-      if (decision.explication === 'etat_inconnu' && auto && !positionRef.current) {
+      if (decision.explication === 'etat_inconnu' && auto && !positionRef.current && sourceRef.current !== 'manuel') {
         // Cas `granted` : `rafraichirPermission` a déjà lancé la demande.
         // Cas `inconnue` (Safari) : on tente l'appel comme avant, sans bloquer l'écran.
         demander();
@@ -360,9 +506,15 @@ export function useGeolocation({ auto = true } = {}) {
     })();
 
     // Retour au premier plan : dernier filet pour les navigateurs qui ne signalent
-    // pas le changement d'autorisation (WebView Android, anciens Chrome).
+    // pas le changement d'autorisation (WebView Android, anciens Chrome) ; c'est
+    // aussi là qu'on reprend une mesure FRAÎCHE. En arrière-plan, le suivi GPS est
+    // coupé : un écran éteint n'a pas besoin de garder le GPS allumé.
     function surVisibilite() {
-      if (document.visibilityState === 'visible' && !positionRef.current) rafraichirPermission();
+      if (document.visibilityState === 'visible') {
+        rafraichirPermission();
+      } else {
+        arreterVeille();
+      }
     }
     document.addEventListener('visibilitychange', surVisibilite);
 
@@ -371,6 +523,9 @@ export function useGeolocation({ auto = true } = {}) {
     const desabonnerPosition = surPosition((p) => {
       if (!monte.current) return;
       if (p) {
+        // Un point CHOISI ailleurs (autre écran, carte) prime : on coupe le suivi
+        // local pour qu'une mesure GPS ne vienne pas l'écraser.
+        if (p.source === 'manuel') arreterVeille();
         setPosition({ lat: Number(p.lat), lng: Number(p.lng) });
         setSource(p.source);
         setAgeMinutes(p.ageMinutes ?? 0);
@@ -394,6 +549,12 @@ export function useGeolocation({ auto = true } = {}) {
       desabonner();
       desabonnerPosition();
       document.removeEventListener('visibilitychange', surVisibilite);
+      // Nettoyage SANS setState : le composant est démonté. On rend simplement le
+      // GPS au téléphone (et on annule le minuteur d'indicateur).
+      arreterSuivi(veilleRef.current);
+      veilleRef.current = null;
+      if (minuteurLentRef.current != null) clearTimeout(minuteurLentRef.current);
+      minuteurLentRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -403,6 +564,7 @@ export function useGeolocation({ auto = true } = {}) {
     lng: position?.lng ?? null,
     position,
     loading,
+    rechercheLongue,
     error,
     depuisCache,
     refuser,

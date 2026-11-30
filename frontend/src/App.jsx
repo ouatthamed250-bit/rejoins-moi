@@ -43,7 +43,7 @@
 //    `client.navigate()` relançait toute l'app et l'écran restait figé).
 
 import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { AuthProvider } from './context/AuthContext.jsx';
 
 import BottomNav from './components/BottomNav.jsx';
@@ -53,6 +53,11 @@ import InstallAppButton from './components/InstallAppButton.jsx';
 import MiseAJourPWA from './components/MiseAJourPWA.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import AssistantBot from './components/AssistantBot.jsx';
+// Écran d'accueil immersif (29/11) : montré à la toute première ouverture sur « / »
+// (dégradé chaleureux, logo, slogan, message de bienvenue, pont d'Abidjan au
+// coucher du soleil, bouton « Commencer »). Composant autonome, sans appel
+// réseau : il s'affiche même quand le fil attend encore l'API.
+import ScreenAccueil, { accueilDejaVu, marquerAccueilVu } from './components/ScreenAccueil.jsx';
 import { useAuth } from './hooks/useAuth.js';
 
 import Feed from './pages/Feed.jsx';
@@ -130,6 +135,39 @@ function Structure() {
   const pleinEcran = ROUTES_PLEIN_ECRAN.some((rx) => rx.test(pathname));
   const sansAssistant = ROUTES_SANS_ASSISTANT.some((rx) => rx.test(pathname));
 
+  /**
+   * Écran d'accueil immersif : décidé UNE SEULE FOIS, au montage.
+   *
+   *  - Il n'apparaît que si l'application s'ouvre sur « / » ET si ce téléphone ne
+   *    l'a jamais vu (`rejoinsmoi.accueilVu`, voir ScreenAccueil.jsx). Un lien
+   *    profond (/etablissement/…, /messages) n'est donc jamais retardé par un
+   *    écran de bienvenue qu'il n'a pas demandé.
+   *  - Le drapeau n'est PAS conditionné à la connexion : un visiteur non connecté
+   *    reverrait sinon l'écran à chaque ouverture, ce qui contredirait « la toute
+   *    première visite » — et ferait barrage à un habitué qui consulte l'annuaire
+   *    sans compte.
+   */
+  const [accueilVisible, setAccueilVisible] = useState(
+    () => pathname === '/' && !accueilDejaVu()
+  );
+
+  /** Ferme l'écran pour de bon : drapeau écrit, puis démontage. */
+  const fermerAccueil = useCallback(() => {
+    marquerAccueilVu();
+    setAccueilVisible(false);
+  }, []);
+
+  /**
+   * L'utilisateur a quitté « / » sans appuyer sur « Commencer » (navigation du
+   * bas, lien, retour). L'écran ne doit pas réapparaître au retour : c'est une
+   * bienvenue, pas un péage. On retient donc qu'il l'a vu.
+   */
+  useEffect(() => {
+    if (!accueilVisible || pathname === '/') return;
+    fermerAccueil();
+  }, [accueilVisible, pathname, fermerAccueil]);
+
+
   // Conteneur général : VOLONTAIREMENT sans fond opaque (v2 du 30/09). L'ivoire
   // vient du `body` et le motif « traits fins » des pages se place DERRIÈRE le
   // contenu (z-index négatif) : un fond blanc ici le masquerait.
@@ -143,6 +181,13 @@ function Structure() {
           Il doit pouvoir apparaître au-dessus de n'importe quel écran, y compris la
           fiche établissement qui n'a ni barre du haut ni navigation basse. */}
       <MiseAJourPWA />
+
+      {/* Écran d'accueil immersif (29/11) : superposition plein écran (z-[60]),
+          montée avant la barre du haut pour qu'elle recouvre l'en-tête dès la
+          première image — aucune bande de fil ne dépasse pendant le chargement.
+          Au clic sur « Commencer », il glisse vers le haut et se démonte : la
+          barre du haut et le fil apparaissent déjà en place, sans rechargement. */}
+      {accueilVisible && pathname === '/' && <ScreenAccueil onTerminer={fermerAccueil} />}
 
       {modeDemo && (
         <div className="ecran pt-2">

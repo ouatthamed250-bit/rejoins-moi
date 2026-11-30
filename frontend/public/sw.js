@@ -403,6 +403,19 @@
 //         le rouvre. Admin.jsx et utils/api/admin.js changent (nouvelle empreinte
 //         index-*.js) : nouveau nom de cache obligatoire, sinon un poste déjà
 //         ouvert garderait l’ancien back-office, sans le bouton d’urgence.
+// v50 : nouvel écran d'accueil immersif (29/11).
+//       • Nouveau components/ScreenAccueil.jsx : dégradé chaleureux (orange clair
+//         → jaune pâle → ivoire), logo, « Rejoins’Moi », slogan « Découvrez ·
+//         Rencontrez · Avancez », message de bienvenue, illustration du pont
+//         d'Abidjan au coucher du soleil (SVG dessiné : aucun fichier à
+//         télécharger) et bouton « Commencer » qui replie l'écran pour laisser
+//         le fil. Il ne s'affiche qu'à la TOUTE PREMIÈRE ouverture sur « / »
+//         (drapeau `rejoinsmoi.accueilVu` dans localStorage) et respecte
+//         `prefers-reduced-motion`.
+//       • App.jsx monte cet écran avant la barre du haut ; Feed.jsx ne change pas.
+//       • App.jsx et ScreenAccueil.jsx changent : nouvelles empreintes
+//         index-*.js, donc nouveau nom de cache — sinon un téléphone déjà
+//         installé garderait l'ancien index.html, sans l'écran d'accueil.
 // v49 : clic sur une notification et GPS au démarrage (29/11).
 //       • Le clic sur une notification RAMÈNE d'abord l'app au premier plan, puis
 //         demande au routeur d'afficher la page (message « NAVIGATE ») au lieu de
@@ -419,7 +432,7 @@
 //         .jsx changent (nouvelle empreinte index-*.js) : nouveau nom de cache
 //         obligatoire, sinon un téléphone déjà installé garderait l'ancien clic
 //         bloquant et l'ancien GPS.
-const VERSION = 'v49';
+const VERSION = 'v50';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

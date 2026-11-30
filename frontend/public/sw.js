@@ -444,7 +444,17 @@
 //         mots génériques, pour qu'il existe toujours trois pastilles touchables.
 //       • demoData.js et RegisterEstablishment.jsx changent : nouvelles empreintes
 //         index-*.js, donc nouveau nom de cache.
-const VERSION = 'v51';
+// v52 : catégorie par défaut à l'inscription (30/11).
+//       • L'étape « produits/services » présélectionnait la famille
+//         « Alimentation », MASQUÉE du fil depuis la migration : un gérant qui
+//         ne touchait pas la catégorie publiait une fiche visible uniquement
+//         dans l'onglet « Tous », jamais sous l'onglet de sa famille. Le défaut
+//         est désormais « Restauration et boissons », la première famille
+//         visible (FAMILLES[1] dans config/categories.js).
+//       • RegisterEstablishment.jsx change (nouvelle empreinte index-*.js) :
+//         nouveau nom de cache, sinon un téléphone déjà installé garderait
+//         l'ancien formulaire avec l'ancienne présélection.
+const VERSION = 'v52';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

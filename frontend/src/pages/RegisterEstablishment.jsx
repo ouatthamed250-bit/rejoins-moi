@@ -106,7 +106,13 @@ export default function RegisterEstablishment() {
   // d'ajout. Vide au départ : la galerie reste facultative.
   const [photos, setPhotos] = useState([]);
   const [nom, setNom] = useState('');
-  const [categorie, setCategorie] = useState('alimentation');
+  // Catégorie proposée par défaut : la PREMIÈRE famille visible du fil
+  // (« Restauration et boissons », cf. FAMILLES dans config/categories.js) —
+  // l'onglet que le gérant voit en tête du fil. L'ancienne valeur par défaut,
+  // `alimentation`, est une famille MASQUÉE : un gérant qui ne touchait à rien
+  // publiait une fiche qui n'apparaissait dans aucun onglet de famille, et
+  // seulement dans « Tous ».
+  const [categorie, setCategorie] = useState('restauration');
   // Précision locale (prompt 6) : « Garbadrom », « Clé minute », « WC public »… Le
   // libellé est envoyé au serveur (il en déduit le slug) ; vide = pas de précision.
   const [sousCategorie, setSousCategorie] = useState('');

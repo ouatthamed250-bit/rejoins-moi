@@ -454,6 +454,31 @@
 //       • RegisterEstablishment.jsx change (nouvelle empreinte index-*.js) :
 //         nouveau nom de cache, sinon un téléphone déjà installé garderait
 //         l'ancien formulaire avec l'ancienne présélection.
+// v54 : bouton « Forcer la mise à jour » dans le profil + filet de sécurité du
+//       bandeau (30/11).
+//       • pages/Profile.jsx : nouvelle carte « Application » tout en bas, avec la
+//         version RÉELLEMENT installée sur l'appareil (lue dans le nom du cache,
+//         seule preuve de ce que le téléphone sert) et un bouton « Forcer la mise
+//         à jour ». Il demande confirmation, vide les caches `rejoinsmoi-*`,
+//         désinscrit le worker puis recharge sur une URL horodatée
+//         (`?maj=<timestamp>`) : sans cela, le cache HTTP de GitHub Pages peut
+//         resservir l'ancien index.html pendant dix minutes.
+//       • components/MiseAJourPWA.jsx : deux relances de `registration.update()`
+//         après l'ouverture (5 s puis 20 s) et signalement immédiat d'un worker
+//         déjà en attente — une page ouverte juste avant la publication
+//         n'apprenait sinon le déploiement qu'au retour dans l'app. Le bandeau ne
+//         se referme jamais tout seul : il attend « Recharger » ou un « Plus tard »
+//         explicite.
+//       • utils/pwa.js : la recette de mise à jour forcée n'est plus recopiée dans
+//         trois fichiers (bandeau, menu, profil) mais écrite une seule fois. Le
+//         worker répond aussi à un message `VERSION` : le profil affiche ainsi la
+//         version RÉELLEMENT active, et non le premier cache trouvé (celui de la
+//         version précédente reste 24 h en grâce, voir `entretenirCaches`).
+//       • Profile.jsx, MiseAJourPWA.jsx, MenuPrincipal.jsx, utils/pwa.js et sw.js
+//         changent : nouvelles empreintes index-*.js, donc nouveau nom de cache —
+//         sinon un téléphone déjà installé garderait l'ancien profil, sans la ligne
+//         « Version de l'application » ni le bouton de secours.
+//
 // v53 : mise à jour automatique du service worker (30/11).
 //       • `skipWaiting()` à la fin de `install` et `clients.claim()` dans
 //         `activate` : le nouveau worker prend la main TOUT DE SUITE, sans
@@ -466,7 +491,7 @@
 //         20 minutes : une page laissée ouverte apprend ainsi le déploiement.
 //       • RegisterEstablishment.jsx, MiseAJourPWA.jsx et sw.js changent :
 //         nouvelles empreintes index-*.js, donc nouveau nom de cache.
-const VERSION = 'v53';
+const VERSION = 'v54';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];
@@ -1053,5 +1078,17 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING' || event.data?.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  }
+
+  // v54 : la page demande la version RÉELLEMENT active, pour l'afficher dans le
+  // profil (« Version de l'application »). Le nom du cache ne suffit pas : celui
+  // de la version précédente est conservé jusqu'à 24 h en grâce (voir
+  // `entretenirCaches`), donc deux caches coexistent après chaque publication —
+  // et c'est le worker, pas le cache, qui dit ce que le téléphone exécute.
+  // Réponse par le canal fourni par l'appelant (`MessageChannel`), donc aucun
+  // risque de réveiller une autre page.
+  if (event.data?.type === 'VERSION') {
+    const canal = event.ports && event.ports[0];
+    if (canal) canal.postMessage(VERSION);
   }
 });

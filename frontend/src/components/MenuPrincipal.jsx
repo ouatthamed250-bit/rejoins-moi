@@ -21,6 +21,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { useInstallation } from '../hooks/useInstallation.js';
 import { CATALOGUE, libellePrixListe } from '../config/abonnement.js';
 import { formatTelephone, initiales } from '../utils/format.js';
+import { forcerMiseAJourApplication } from '../utils/pwa.js';
 
 const SECTIONS = [
   {
@@ -54,13 +55,10 @@ const SECTIONS = [
 ];
 
 /**
- * Met à jour l'application « de force » (17/11) : désinscrit le service worker,
- * supprime les caches `rejoinsmoi-*`, puis recharge la page.
- *
- * C'est la MÊME recette que le lien « Forcer la mise à jour » du bandeau
- * (components/MiseAJourPWA.jsx). Elle y est interne : plutôt que de faire
- * dépendre une page d'un composant d'interface, on la recopie ici. Les trois
- * copies (bandeau, menu, profil) doivent rester identiques.
+ * Le bouton de secours « Forcer la mise à jour » (17/11) vivait ici sous forme de
+ * copie de la recette du bandeau. Depuis la v54, la recette est UNIQUE et vit dans
+ * utils/pwa.js (`forcerMiseAJourApplication`) : ce fichier l'importe comme le
+ * profil et le bandeau, et il n'y a plus trois copies à garder identiques.
  *
  * À quoi ça sert : un téléphone resté sur une version ANTÉRIEURE au bandeau — ou
  * un Safari iOS qui ne signale pas toujours le nouveau worker — n'avait aucun
@@ -68,32 +66,7 @@ const SECTIONS = [
  * ce qui efface aussi ce que le navigateur sait d'elle (et l'installation sur
  * l'écran d'accueil). Ce bouton va droit au but, sans rien perdre du compte :
  * les données vivent sur le serveur, pas dans le téléphone.
- *
- * Ne touche JAMAIS : les données du compte, la saisie en cours (le rechargement
- * n'a lieu qu'après le clic), les caches d'autres applications (le filtre
- * `rejoinsmoi-` est strict) ni les règles de paiement (voir sw.js).
  */
-async function forcerMiseAJour() {
-  try {
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      const enregistrement = await navigator.serviceWorker.getRegistration();
-      if (enregistrement) await enregistrement.unregister();
-    }
-  } catch {
-    /* rien à désinscrire : on continue, le rechargement reste utile */
-  }
-  try {
-    if (typeof caches !== 'undefined') {
-      const noms = await caches.keys();
-      await Promise.all(
-        noms.filter((nom) => nom.startsWith('rejoinsmoi-')).map((nom) => caches.delete(nom))
-      );
-    }
-  } catch {
-    /* stockage refusé (navigation privée) : le rechargement fera l'affaire */
-  }
-  if (typeof window !== 'undefined') window.location.reload();
-}
 
 /**
  * @param {{ ouvert: boolean, onFermer: () => void }} props
@@ -123,7 +96,7 @@ export default function MenuPrincipal({ ouvert, onFermer }) {
    */
   function lancerMiseAJour() {
     setMajEnCours(true);
-    forcerMiseAJour();
+    forcerMiseAJourApplication();
   }
 
   if (!ouvert) return null;

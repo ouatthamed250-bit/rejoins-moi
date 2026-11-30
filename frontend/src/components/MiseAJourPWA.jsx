@@ -33,6 +33,22 @@
 // et le bandeau porte `data-bandeau-mise-a-jour` pour être repéré par les recettes
 // sans le confondre avec l'InfoBanner « Données d'exemple » (lui aussi role=status).
 //
+// v54 (30/11) : deux garanties de plus, pour les téléphones qui « ne voient jamais
+// rien ».
+//   1. FILET DE SÉCURITÉ DE 5 SECONDES. Une page ouverte juste AVANT la publication
+//      interroge le serveur à l'instant où il sert encore l'ancien `sw.js` : la
+//      détection n'a lieu qu'à la relance suivante (retour dans l'app, ou 5 min).
+//      Cinq secondes après le montage, on redemande donc une vérification, puis
+//      une dernière à 20 s (2G, réseau qui vient de se rétablir). Si un worker
+//      attend déjà son tour, il est signalé immédiatement : le bandeau n'attend
+//      plus un événement qui a pu se produire avant que la page l'écoute.
+//      Ce filet ne force JAMAIS l'affichage : afficher « nouvelle version » quand
+//      il n'y en a pas ferait recharger pour rien — c'est le seul mensonge qu'un
+//      tel bandeau ne peut pas se permettre.
+//   2. IL RESTE JUSQU'AU CLIC. Aucune minuterie ne le referme : il ne disparaît
+//      que si l'utilisateur recharge, ou s'il choisit explicitement « Plus tard »
+//      (croix) — choix respecté pour la session, jamais au-delà.
+//
 // Ouverture manuelle : `?maj=1` affiche le bandeau même sans mise à jour détectée
 // (même principe que `?pwa=1` et `?sw=1`, voir utils/pwa.js). C'est le recours
 // quand un téléphone semble figé sur une vieille version : le lien « Forcer la
@@ -42,6 +58,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
+import { forcerMiseAJourApplication } from '../utils/pwa.js';
+
 
 /** Fréquence de la relance `registration.update()` (app laissée ouverte).
  *
@@ -56,6 +74,20 @@ const INTERVALLE_VERIFICATION = 5 * 60 * 1000;
 
 /** Délai de secours avant rechargement, si le worker ne répond pas à SKIP_WAITING. */
 const DELAI_RECHARGEMENT = 3000;
+
+/** Filet de sécurité v54 : relances de `update()` après l'ouverture de l'app.
+ *
+ * 5 s : le cas courant d'un déploiement qui tombe pendant que la page s'ouvre
+ * (le worker interroge le serveur dès qu'il est prêt, mais il peut tomber sur
+ * l'ancien `sw.js` encore en cache HTTP pour quelques secondes).
+ * 20 s : réseau lent (2G des quartiers), ou navigateur qui vient de retrouver
+ * du signal en revenant au premier plan.
+ *
+ * Ces deux relances ne font que revalider `sw.js` : quelques centaines d'octets,
+ * et seulement au démarrage — jamais d'appel aux données ni aux paiements.
+ */
+const DELAIS_RATTRAPAGE = [5000, 20000];
+
 
 /** `?maj=1` : le bandeau s'affiche même sans mise à jour détectée (recours manuel). */
 function affichageForce() {
@@ -85,6 +117,8 @@ export default function MiseAJourPWA() {
     let vivant = true;
     let enregistrement = null;
     let minuterie = null;
+    /** Relances de rattrapage (v54) : annulées au démontage comme les autres. */
+    let minuteriesRattrapage = [];
 
     // Une page qui n'est pas encore contrôlée voit arriver le TOUT PREMIER worker :
     // ce n'est pas une mise à jour, c'est l'installation. Sans ce témoin, un
@@ -141,6 +175,20 @@ export default function MiseAJourPWA() {
 
       verifier();
       minuterie = setInterval(verifier, INTERVALLE_VERIFICATION);
+
+      // v54 — FILET DE SÉCURITÉ. Une page ouverte quelques secondes avant la
+      // publication a interrogé le serveur trop tôt : sans ces relances, elle
+      // n'apprendrait le déploiement qu'au retour dans l'app ou 5 minutes plus
+      // tard. Et si un worker attend déjà (téléchargé avant que cette page
+      // n'écoute les événements), on le signale sans plus attendre.
+      minuteriesRattrapage = DELAIS_RATTRAPAGE.map((delai) =>
+        setTimeout(() => {
+          if (!vivant) return;
+          if (reg.waiting && navigator.serviceWorker.controller) setVersionPrete(true);
+          verifier();
+        }, delai)
+      );
+
       document.addEventListener('visibilitychange', surRetourDansLApp);
     };
 
@@ -158,6 +206,7 @@ export default function MiseAJourPWA() {
       navigator.serviceWorker.removeEventListener('controllerchange', surChangementDeControleur);
       document.removeEventListener('visibilitychange', surRetourDansLApp);
       if (minuterie) clearInterval(minuterie);
+      minuteriesRattrapage.forEach((attente) => clearTimeout(attente));
     };
   }, []);
 
@@ -184,27 +233,14 @@ export default function MiseAJourPWA() {
     window.location.reload();
   }
 
-  /** Dernier recours : on jette worker et caches, puis on repart du réseau. */
+  /** Dernier recours : on jette worker et caches, puis on repart du réseau.
+   *
+   * v54 : la recette n'est plus recopiée ici — elle vit dans utils/pwa.js, avec
+   * le menu et le profil (une seule implémentation, donc aucun risque qu'elles
+   * divergent). Le clic vaut confirmation : pas de question ici. */
   async function forcerMiseAJour() {
     setEnCours(true);
-    try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg) await reg.unregister();
-    } catch {
-      /* rien à désinscrire */
-    }
-    try {
-      if (typeof caches !== 'undefined') {
-        const noms = await caches.keys();
-        await Promise.all(
-          // Uniquement les caches de cette app : jamais ceux d'une autre origine.
-          noms.filter((nom) => nom.startsWith('rejoinsmoi-')).map((nom) => caches.delete(nom))
-        );
-      }
-    } catch {
-      /* stockage refusé (navigation privée) : le rechargement fera l'affaire */
-    }
-    window.location.reload();
+    await forcerMiseAJourApplication();
   }
   const afficher = (versionPrete || affichageForce()) && !ignoree;
   if (!afficher) return null;

@@ -267,6 +267,132 @@ export async function etatServiceWorker() {
   }
 }
 
+/* ─────────────────── Mise à jour forcée (bouton de secours) ───────────────── */
+
+/** Préfixe de TOUS les caches de cette application (voir `sw.js`). */
+export const PREFIXE_CACHE_REJOINSMOI = 'rejoinsmoi-';
+
+/**
+ * Recette UNIQUE du bouton « Forcer la mise à jour » (v54).
+ *
+ * Trois écrans l'exposent — le bandeau (components/MiseAJourPWA.jsx), le menu
+ * (components/MenuPrincipal.jsx) et le profil (pages/Profile.jsx). Depuis le
+ * 17/11 elle était recopiée à l'identique dans les trois fichiers, « pour ne pas
+ * élargir le périmètre » : trois copies, donc trois occasions de diverger dès
+ * qu'on y touchait. Elle vit ici, et les trois écrans l'appellent.
+ *
+ * Ce qu'elle fait, dans cet ordre :
+ *  1. désinscrit le service worker : le prochain chargement repart du réseau ;
+ *  2. supprime les caches `rejoinsmoi-*` — filtre STRICT : jamais les caches
+ *     d'une autre application du téléphone, et rien des données du compte
+ *     (elles vivent sur le serveur, pas dans le cache) ;
+ *  3. recharge en forçant une navigation fraîche. `location.reload()` peut
+ *     resservir l'`index.html` gardé par le cache HTTP (GitHub Pages : 10 min),
+ *     d'où le paramètre `?maj=<horodatage>` qui rend l'URL unique. Il ne
+ *     déclenche PAS le bandeau : celui-ci ne réagit qu'à `?maj=1` exactement
+ *     (voir MiseAJourPWA.jsx), et l'utilisateur qui force la mise à jour n'a
+ *     justement plus rien à valider.
+ *
+ * Ne demande AUCUNE confirmation : c'est l'écran appelant qui décide (le profil
+ * affiche un `window.confirm`, le bandeau considère le clic comme la réponse).
+ *
+ * Ne touche jamais : la saisie en cours (le rechargement n'a lieu qu'après le
+ * clic), les caches d'autres applications, ni les règles de paiement (sw.js).
+ */
+export async function forcerMiseAJourApplication() {
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const enregistrement = await navigator.serviceWorker.getRegistration();
+      if (enregistrement) await enregistrement.unregister();
+    }
+  } catch {
+    /* rien à désinscrire : on continue, le rechargement reste utile */
+  }
+
+  try {
+    if (typeof caches !== 'undefined') {
+      const noms = await caches.keys();
+      await Promise.all(
+        noms
+          .filter((nom) => nom.startsWith(PREFIXE_CACHE_REJOINSMOI))
+          .map((nom) => caches.delete(nom))
+      );
+    }
+  } catch {
+    /* stockage refusé (navigation privée) : le rechargement fera l'affaire */
+  }
+
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('maj', String(Date.now()));
+    window.location.replace(url.toString());
+  } catch {
+    // URL illisible (cas tordu) : un rechargement simple reste mieux que rien.
+    window.location.reload();
+  }
+}
+
+/**
+ * Version réellement installée sur CET appareil, affichée par le profil.
+ *
+ * Pourquoi demander au worker plutôt que lire le bundle : la question d'un
+ * utilisateur n'est pas « quelle version est publiée ? » (le serveur le sait)
+ * mais « quelle version mon téléphone utilise-t-il ? ».
+ *
+ * Deux réponses, dans cet ordre :
+ *  1. le worker ACTIF, qui répond `VERSION` sur le canal fourni (sw.js) — c'est
+ *     la seule vérité : c'est lui qui sert les fichiers de la page ;
+ *  2. à défaut (worker inactif, navigation privée, premier visite), le cache
+ *     applicatif le plus RÉCENT. Le plus récent, et pas le premier trouvé :
+ *     `sw.js` conserve le cache de la version précédente 24 h en grâce, donc
+ *     après une publication deux caches coexistent (v54 et v55) et `caches.keys()`
+ *     les rend dans l'ordre d'insertion — donc l'ancien d'abord.
+ *
+ * @returns {Promise<string|null>} « v54 », ou null si rien ne peut être lu.
+ */
+export async function versionApplication() {
+  try {
+    const controleur =
+      typeof navigator !== 'undefined' ? navigator.serviceWorker?.controller : null;
+    if (controleur && typeof MessageChannel !== 'undefined') {
+      const version = await new Promise((resoudre) => {
+        const canal = new MessageChannel();
+        // Le worker peut être arrêté ou occupé : on ne fait jamais attendre
+        // l'écran plus d'une seconde et demie pour un simple numéro.
+        const delai = setTimeout(() => resoudre(null), 1500);
+        canal.port1.onmessage = (evenement) => {
+          clearTimeout(delai);
+          const recue = evenement.data ? String(evenement.data) : '';
+          resoudre(recue || null);
+        };
+        try {
+          controleur.postMessage({ type: 'VERSION' }, [canal.port2]);
+        } catch {
+          clearTimeout(delai);
+          resoudre(null);
+        }
+      });
+      if (version) return version;
+    }
+  } catch {
+    /* contrôleur illisible : on passe au repli */
+  }
+
+  try {
+    if (typeof caches === 'undefined') return null;
+    const prefixeApp = `${PREFIXE_CACHE_REJOINSMOI}app-`;
+    const versions = (await caches.keys())
+      .filter((nom) => nom.startsWith(prefixeApp))
+      .map((nom) => nom.slice(prefixeApp.length));
+    if (!versions.length) return null;
+    const numero = (version) => Number(String(version).replace(/\D/g, '')) || 0;
+    return versions.sort((a, b) => numero(b) - numero(a))[0];
+  } catch {
+    return null;
+  }
+}
+
 export default {
   CLE_INVITATIONS_IGNOREES,
   IGNORANCES_MAX,
@@ -283,4 +409,7 @@ export default {
   enregistrerServiceWorker,
   invitationForcee,
   etatServiceWorker,
+  PREFIXE_CACHE_REJOINSMOI,
+  forcerMiseAJourApplication,
+  versionApplication,
 };

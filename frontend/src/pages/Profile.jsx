@@ -27,6 +27,7 @@ import { formatFcfa, formatTelephone, initiales } from '../utils/format.js';
 import { METIERS, ETABLISSEMENTS_DEMO } from '../data/demoData.js';
 import { TEXTE_DONNEES, LIEN_DONNEES } from '../config/legal.js';
 import { estSansPublicite } from '../config/categories.js';
+import { forcerMiseAJourApplication, versionApplication } from '../utils/pwa.js';
 
 const FORMULAIRE_VIDE = {
   // Photo de profil (ajout du 16/11) : elle était affichée depuis le début
@@ -75,44 +76,25 @@ function CarteFicheListe({ fiche }) {
 }
 
 /**
- * Met à jour l'application « de force » (17/11) : désinscrit le service worker,
- * supprime les caches `rejoinsmoi-*`, puis recharge la page.
+ * Pourquoi ce bouton ici : c'est le profil qu'un utilisateur ouvre quand « l'app
+ * fait n'importe quoi » (photos anciennes, boutons absents). Le geste habituel —
+ * désinstaller puis réinstaller — efface l'installation, l'invitation et les
+ * réglages du navigateur pour la même application. Un clic suffit.
  *
- * Même recette que le lien du bandeau (components/MiseAJourPWA.jsx) et que
- * l'entrée du menu principal (components/MenuPrincipal.jsx) : les trois copies
- * doivent rester identiques. Elle n'est pas factorisée dans utils/pwa.js pour ne
- * pas élargir le périmètre de cette livraison.
- *
- * Pourquoi ce bouton ici aussi : c'est le profil qu'un utilisateur ouvre quand
- * « l'app fait n'importe quoi » (photos anciennes, boutons absents). Le geste
- * habituel — désinstaller puis réinstaller — efface l'installation, l'invitation
- * et les réglages du navigateur pour la même application. Un clic suffit.
- *
- * Ne touche JAMAIS : les données du compte (elles sont sur le serveur), la saisie
- * en cours (le rechargement n'a lieu qu'après le clic), les caches d'autres
- * applications (filtre strict `rejoinsmoi-`) ni les règles de paiement (voir sw.js).
+ * v54 : la recette n'est plus recopiée dans ce fichier. Elle vit dans
+ * utils/pwa.js (`forcerMiseAJourApplication`, la même que le bandeau et le menu),
+ * avec en plus le paramètre `?maj=<horodatage>` qui empêche le cache HTTP de
+ * GitHub Pages de resservir l'ancien `index.html` après le rechargement. Ici, on
+ * ajoute la seule chose qui manquait : une confirmation AVANT de recharger.
  */
-async function forcerMiseAJour() {
-  try {
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      const enregistrement = await navigator.serviceWorker.getRegistration();
-      if (enregistrement) await enregistrement.unregister();
-    }
-  } catch {
-    /* rien à désinscrire : on continue, le rechargement reste utile */
-  }
-  try {
-    if (typeof caches !== 'undefined') {
-      const noms = await caches.keys();
-      await Promise.all(
-        noms.filter((nom) => nom.startsWith('rejoinsmoi-')).map((nom) => caches.delete(nom))
-      );
-    }
-  } catch {
-    /* stockage refusé (navigation privée) : le rechargement fera l'affaire */
-  }
-  if (typeof window !== 'undefined') window.location.reload();
-}
+
+/** Message de confirmation : dit ce qui part, ce qui reste, et ce qui se perd. */
+const CONFIRMATION_MAJ =
+  'Forcer la mise à jour ?\n\n' +
+  'L’application va effacer ses fichiers en cache et se recharger : c’est ce qui ' +
+  'règle un écran figé sur une ancienne version.\n\n' +
+  'Vos données (compte, favoris, visites, annonces publiées) restent sur le ' +
+  'serveur et ne bougent pas. Seul un formulaire en cours de saisie serait perdu.';
 
 export default function Profile() {
   const navigate = useNavigate();
@@ -122,6 +104,13 @@ export default function Profile() {
   const [message, setMessage] = useState('');
   /** « Forcer la mise à jour » en cours : le libellé se verrouille le temps du rechargement. */
   const [majEnCours, setMajEnCours] = useState(false);
+  /** Version réellement installée sur CE téléphone (« v54 »), telle que le service
+   *  worker ACTIF la déclare (il répond `VERSION`, voir utils/pwa.js et sw.js).
+   *  C'est la seule preuve de ce que l'appareil exécute, et c'est ce qu'un
+   *  utilisateur doit pouvoir lire au support. `null` = pas encore lue (worker
+   *  inactif, navigation privée, ou réinstallation en cours juste après un
+   *  rechargement forcé). */
+  const [versionApp, setVersionApp] = useState(null);
   const [mesBesoins, setMesBesoins] = useState([]);
   // ── « Mes visites » (privé, ajout du 17/11) ──
   // Le compte ne stocke que des IDENTIFIANTS : nom et photo sont relus fiche par
@@ -149,6 +138,47 @@ export default function Profile() {
     erreur: '',
     deja: false,
   });
+
+  /**
+   * Version installée, lue quand le profil s'ouvre — et réessayée tant que le
+   * worker n'a pas repris la main.
+   *
+   * Pourquoi insister : après « Forcer la mise à jour » (worker désinscrit, caches
+   * vidés), la page revient SANS worker et sans cache — la première lecture
+   * répondrait « inconnue » alors que la réinstallation est déjà en cours. Six
+   * essais espacés de 1,5 s couvrent un réseau lent, sans jamais bloquer l'écran :
+   * la carte s'affiche tout de suite, la version se remplit après.
+   * `controllerchange` couvre le cas normal (worker déjà en train de prendre la main).
+   */
+  useEffect(() => {
+    let vivant = true;
+    let attente = null;
+    let essais = 0;
+
+    const lire = async () => {
+      const version = await versionApplication();
+      if (!vivant) return;
+      if (version) {
+        setVersionApp(version);
+        return;
+      }
+      essais += 1;
+      if (essais < 6) attente = setTimeout(lire, 1500);
+    };
+
+    const surChangementDeWorker = () => {
+      if (vivant) lire();
+    };
+    const serviceWorker = navigator?.serviceWorker;
+    lire();
+    serviceWorker?.addEventListener?.('controllerchange', surChangementDeWorker);
+
+    return () => {
+      vivant = false;
+      if (attente) clearTimeout(attente);
+      serviceWorker?.removeEventListener?.('controllerchange', surChangementDeWorker);
+    };
+  }, []);
 
   useEffect(() => {
     if (!profil) return;
@@ -282,9 +312,20 @@ export default function Profile() {
     }
   }
 
+  /**
+   * Bouton de secours « Forcer la mise à jour » (v54).
+   *
+   * Confirmation AVANT d'agir : le rechargement est irréversible pour la page en
+   * cours (une saisie non enregistrée serait perdue). Le texte annonce aussi ce
+   * qui NE bouge pas — les données du compte — pour que le geste ne fasse pas
+   * peur : c'est exactement ce que redoutent les utilisateurs (« je vais perdre
+   * mes annonces ? »), et c'est faux.
+   */
   function lancerMiseAJour() {
+    if (typeof window === 'undefined') return;
+    if (!window.confirm(CONFIRMATION_MAJ)) return;
     setMajEnCours(true);
-    forcerMiseAJour();
+    forcerMiseAJourApplication();
   }
 
   /** Ouvre la confirmation d'effacement (champs remis à zéro à chaque ouverture). */
@@ -913,21 +954,42 @@ export default function Profile() {
         </Link>
       </p>
 
-      {/* Secours « mise à jour » (17/11) : tout en bas, en petit. C'est le geste de
-          la dernière chance quand l'app reste figée sur une vieille version (téléphone
-          installé avant le bandeau « nouvelle version », Safari iOS capricieux). Il
-          remplace le réflexe « désinstaller puis réinstaller », qui efface l'installation. */}
-      <div className="mt-4 text-center">
+      {/* APPLICATION (v54) : ligne « Version de l'application » + bouton « Forcer la
+          mise à jour ». Tout en bas, après les mentions légales : ce n'est pas une
+          fonction du quotidien, c'est la porte de sortie quand un téléphone s'entête
+          sur une vieille version (app installée avant le bandeau, Safari iOS qui ne
+          signale pas le nouveau worker). Remplace le lien souligné du 17/11, désormais
+          accompagné de la version RÉELLE de l'appareil : sans elle, le support ne peut
+          pas distinguer « la mise à jour n'est pas publiée » de « ce téléphone ne l'a
+          jamais reçue ». La version vient du nom du cache du service worker, pas du
+          bundle : c'est la seule preuve de ce que le téléphone sert vraiment. */}
+      <section className="carte mt-4 p-3" data-section-application="">
+        <h2 className="flex items-center gap-2 text-sm font-bold text-ink">
+          <Icon name="refresh" size={16} className="text-primary" />
+          Application
+        </h2>
+        <p className="mt-1 flex items-baseline justify-between gap-2 text-[11px] text-ink-muted">
+          <span>Version de l’application</span>
+          <span className="font-bold text-ink" data-version-application="">
+            {versionApp || 'inconnue'}
+          </span>
+        </p>
+        <p className="mt-1 text-[11px] leading-snug text-ink-muted">
+          Si un écran reste figé sur une ancienne version (photos anciennes, bouton
+          absent, bandeau « nouvelle version » jamais vu), forcez la mise à jour :
+          l’application efface ses fichiers en cache et se recharge. Vos données de
+          compte, elles, restent sur le serveur.
+        </p>
         <button
           type="button"
+          className="btn-ghost mt-2 w-full text-sm"
           disabled={majEnCours}
           onClick={lancerMiseAJour}
-          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted underline transition active:scale-95 disabled:opacity-60"
         >
-          <Icon name="refresh" size={14} className="text-primary" />
-          {majEnCours ? 'Mise à jour en cours…' : 'Problème d’affichage ? Forcer la mise à jour'}
+          <Icon name="refresh" size={18} />
+          {majEnCours ? 'Mise à jour en cours…' : 'Forcer la mise à jour'}
         </button>
-      </div>
+      </section>
     </div>
   );
 }

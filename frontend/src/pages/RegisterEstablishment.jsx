@@ -60,6 +60,14 @@ const ETAPES_ETABLISSEMENT = ['Photos', 'Produits', 'Infos'];
 const CATEGORIES_INSCRIPTION = CATEGORIES.filter((c) => c.slug !== 'tous' && c.slug !== 'sante');
 
 /**
+ * Pastilles de secours pour les familles qui ne déclarent AUCUN produit/service
+ * (celles de l'import OpenStreetMap : Administration, Banque, Transport…).
+ * Sans elles, l'étape 2 restait infranchissable : la validation exige trois
+ * pastilles et l'écran n'en affichait aucune.
+ */
+const PRODUITS_GENERIQUES = ['Service', 'Vente', 'Conseil', 'Renseignements', 'Réparation', 'Livraison'];
+
+/**
  * Les deux profils « sans établissement » de la première question. Une seule
  * différence technique entre les deux : `chercheTravail` (capacité du compte
  * unifié). Un « employeur » peut tout de même publier une offre ou un besoin :
@@ -238,7 +246,23 @@ export default function RegisterEstablishment() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nom]);
 
-  const tagsDisponibles = useMemo(() => TAGS_PAR_CATEGORIE[categorie] || [], [categorie]);
+  // Pastilles de produits/services de la famille choisie.
+  //
+  // GARDE-FOU (30/11) : l'étape 2 exige TROIS pastilles. Une famille sans liste
+  // (`TAGS_PAR_CATEGORIE[famille]` absent — c'était le cas de « Restauration et
+  // boissons », « Commerces », « Services de proximité » et de toutes les familles
+  // de l'import OSM) n'en affichait aucune : le bouton « Suivant » répondait
+  // « Sélectionnez au moins 3 produits » sans qu'aucune pastille soit touchable,
+  // et l'inscription s'arrêtait là. On retombe donc sur les SOUS-CATÉGORIES de la
+  // famille (vocabulaire local déjà validé : « Maquis », « Garbadrom », « Clé
+  // minute »…), puis sur des mots génériques pour qu'il en existe toujours trois.
+  const tagsDisponibles = useMemo(() => {
+    const propres = (TAGS_PAR_CATEGORIE[categorie] || []).filter(Boolean);
+    if (propres.length) return propres;
+    const secours = sousCategoriesDe(categorie).map((s) => s.label);
+    const complet = secours.length >= 3 ? secours : [...secours, ...PRODUITS_GENERIQUES];
+    return [...new Set(complet)].slice(0, 8);
+  }, [categorie]);
 
   // Sous-catégories proposées à l'inscripteur : celles du fichier de config (figées)
   // + celles déjà validées par le back-office pour CETTE famille. `chipLibre` est

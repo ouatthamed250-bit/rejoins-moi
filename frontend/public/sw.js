@@ -432,7 +432,19 @@
 //         .jsx changent (nouvelle empreinte index-*.js) : nouveau nom de cache
 //         obligatoire, sinon un téléphone déjà installé garderait l'ancien clic
 //         bloquant et l'ancien GPS.
-const VERSION = 'v50';
+// v51 : pastilles de produits à l'inscription (30/11).
+//       • « Restauration et boissons », « Commerces » et « Services de proximité »
+//         — les trois familles que l'inscripteur voit en premier — n'avaient AUCUNE
+//         pastille dans TAGS_PAR_CATEGORIE : l'étape 2 exige trois produits, le
+//         bouton « Suivant » répondait « Sélectionnez au moins 3 produits ou
+//         services » et l'inscription restait bloquée là. data/demoData.js reçoit
+//         leurs listes (vocabulaire local : attiéké, garba, alloco, clé minute…).
+//       • RegisterEstablishment.jsx ajoute un garde-fou : une famille sans liste
+//         (celles de l'import OSM) retombe sur ses sous-catégories, puis sur des
+//         mots génériques, pour qu'il existe toujours trois pastilles touchables.
+//       • demoData.js et RegisterEstablishment.jsx changent : nouvelles empreintes
+//         index-*.js, donc nouveau nom de cache.
+const VERSION = 'v51';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

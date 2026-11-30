@@ -686,7 +686,11 @@ const ECRANS = [
     avecBarre: true,
     aller: async () => {
       await cliquerPar('catégorie de l’établissement', estChipCategorie);
-      for (let i = 0; i < 3; i += 1) await cliquerPar(`produit ${i + 1}/3`, estPastilleProduit, i);
+      // Les pastilles sont des SUGGESTIONS NOMMÉES selon la catégorie (« Attiéké »,
+      // « Poisson braisé »…) : il n'existe plus d'étiquettes « produit 1/3 » comme
+      // le script le supposait, et il échouait donc sur cet écran. On prend les
+      // trois premières de la section, quel que soit leur libellé — le rang suffit.
+      for (let i = 0; i < 3; i += 1) await cliquerPar(`pastille de produit n°${i + 1}`, estPastilleProduit, i);
       await page.cliquer('Suivant');
       await attendreBarre('les informations pratiques');
     },

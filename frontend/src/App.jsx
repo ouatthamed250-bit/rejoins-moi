@@ -25,13 +25,14 @@
 //    qu'on partage, elle doit ressembler à une page, pas à un onglet.
 //  - <InstallAppButton /> (ajout PWA du 29/09) flotte au-dessus de la bottom nav
 //    pour proposer l'installation de l'app sur l'écran d'accueil.
-//  - <MiseAJourPWA /> (16/11) affiche un bandeau « Une nouvelle version est
-//    disponible » dès qu'un service worker plus récent prend la main. Sans lui,
-//    un téléphone qui gardait l'app ouverte continuait d'afficher l'ancienne
-//    version pendant des jours (localisation GPS et fiche nettoyée invisibles),
-//    alors que le déploiement était bien en ligne : le worker changeait, la page
-//    restait en mémoire. Il est monté ici, hors des routes, pour couvrir aussi
-//    les écrans plein écran (fiche établissement, /admin).
+//  - <MiseAJourPWA /> (16/11, revu en v53) affiche le bandeau « Une nouvelle
+//    version est disponible. » avec les boutons « Recharger » et une croix, dès
+//    qu'un service worker plus récent prend la main (`controllerchange`). Sans
+//    lui, un téléphone qui gardait l'app ouverte continuait d'afficher
+//    l'ancienne version pendant des jours (localisation GPS et fiche nettoyée
+//    invisibles), alors que le déploiement était bien en ligne : le worker
+//    changeait, la page restait en mémoire. Il est monté ici, hors des routes,
+//    pour couvrir aussi les écrans plein écran (fiche établissement, /admin).
 //  - <AssistantBot /> (26/11) est la FAQ interactive : une bulle flottante qui
 //    ouvre les réponses écrites de config/faq.js. Montée elle aussi hors des
 //    routes (donc sur toutes les pages, sauf le back-office), elle ne fait aucun

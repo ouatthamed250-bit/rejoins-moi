@@ -26,6 +26,13 @@
 // au milieu d'un formulaire (avis, inscription, paiement) ferait perdre la saisie —
 // d'où un bandeau qui attend un clic. « Plus tard » le masque pour la session.
 //
+// v53 (30/11) : le bandeau était déjà monté, mais son délai de détection (20 min)
+// et son libellé (« Mettre à jour ») le rendaient invisible dans les faits — les
+// gérants continuaient de décrire « l'ancienne app ». La vérification passe à
+// 5 minutes, le bouton s'appelle « Recharger » (le geste réel : `location.reload`),
+// et le bandeau porte `data-bandeau-mise-a-jour` pour être repéré par les recettes
+// sans le confondre avec l'InfoBanner « Données d'exemple » (lui aussi role=status).
+//
 // Ouverture manuelle : `?maj=1` affiche le bandeau même sans mise à jour détectée
 // (même principe que `?pwa=1` et `?sw=1`, voir utils/pwa.js). C'est le recours
 // quand un téléphone semble figé sur une vieille version : le lien « Forcer la
@@ -36,8 +43,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 
-/** Fréquence de la relance `registration.update()` (app laissée ouverte). */
-const INTERVALLE_VERIFICATION = 20 * 60 * 1000;
+/** Fréquence de la relance `registration.update()` (app laissée ouverte).
+ *
+ * v53 : ramenée de 20 à 5 minutes. C'était le principal délai entre « la
+ * correction est publiée » et « le gérant la voit » : une app restée ouverte
+ * sur l'accueil n'apprend un déploiement qu'à ce moment-là (ou au retour dans
+ * l'app, déjà couvert par `visibilitychange`). Cinq minutes de retard sur une
+ * publication, sans un octet de données personnelles en plus : `update()`
+ * ne fait que revalider sw.js.
+ */
+const INTERVALLE_VERIFICATION = 5 * 60 * 1000;
 
 /** Délai de secours avant rechargement, si le worker ne répond pas à SKIP_WAITING. */
 const DELAI_RECHARGEMENT = 3000;
@@ -198,17 +213,23 @@ export default function MiseAJourPWA() {
     /* En HAUT de l'écran : le bas est occupé, selon la page, par la navigation
        principale ou par la barre « Aller chez … » de la fiche. Le bandeau couvre
        la barre du haut tant qu'il est là — c'est voulu : il est éphémère, il se
-       ferme, et il ne pousse pas le contenu (aucun décalage de mise en page). */
+       ferme, et il ne pousse pas le contenu (aucun décalage de mise en page).
+       v53 : z-[70], au-dessus de TOUT (menu hamburger z-50, écran d'accueil
+       immersif z-[60]). Constaté en capture : avec `z-40`, le bandeau existait
+       dans le DOM mais restait caché derrière l'écran d'accueil — donc invisible
+       au moment le plus probable d'une mise à jour, c'est-à-dire à l'ouverture
+       de l'app. Un bandeau qu'on ne voit pas ne répare rien. */
     <div
       role="status"
       aria-live="polite"
-      className="fixed inset-x-0 top-0 z-40 animate-fade-up border-b border-primary-dark/40 bg-primary text-white shadow-card"
+      data-bandeau-mise-a-jour=""
+      className="fixed inset-x-0 top-0 z-[70] animate-fade-up border-b border-primary-dark/40 bg-primary text-white shadow-card"
       style={{ paddingTop: 'env(safe-area-inset-top)' }}
     >
       <div className="ecran flex items-center gap-2 py-2">
         <Icon name="refresh" size={16} className="shrink-0" />
         <div className="min-w-0 flex-1 leading-tight">
-          <p className="text-[11px] font-bold">Une nouvelle version est disponible</p>
+          <p className="text-[11px] font-bold">Une nouvelle version est disponible.</p>
           <p className="text-[10px] text-white/85">Rechargez pour en profiter.</p>
         </div>
         <button
@@ -217,7 +238,7 @@ export default function MiseAJourPWA() {
           className="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-primary-dark transition active:scale-95 disabled:opacity-60"
           onClick={appliquerMiseAJour}
         >
-          {enCours ? 'Mise à jour…' : 'Mettre à jour'}
+          {enCours ? 'Rechargement…' : 'Recharger'}
         </button>
         <button
           type="button"

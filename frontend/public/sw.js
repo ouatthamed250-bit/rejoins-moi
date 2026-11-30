@@ -454,7 +454,19 @@
 //       • RegisterEstablishment.jsx change (nouvelle empreinte index-*.js) :
 //         nouveau nom de cache, sinon un téléphone déjà installé garderait
 //         l'ancien formulaire avec l'ancienne présélection.
-const VERSION = 'v52';
+// v53 : mise à jour automatique du service worker (30/11).
+//       • `skipWaiting()` à la fin de `install` et `clients.claim()` dans
+//         `activate` : le nouveau worker prend la main TOUT DE SUITE, sans
+//         attendre que toutes les fenêtres de l'app soient fermées (personne ne
+//         les ferme : un téléphone gardait donc l'ancienne version des jours).
+//       • components/MiseAJourPWA.jsx affiche alors, en haut de l'écran, le
+//         bandeau « Une nouvelle version est disponible » avec le bouton
+//         « Mettre à jour » (= rechargement) et une croix. Il relance aussi
+//         `registration.update()` à chaque retour dans l'app et toutes les
+//         20 minutes : une page laissée ouverte apprend ainsi le déploiement.
+//       • RegisterEstablishment.jsx, MiseAJourPWA.jsx et sw.js changent :
+//         nouvelles empreintes index-*.js, donc nouveau nom de cache.
+const VERSION = 'v53';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];
@@ -667,6 +679,12 @@ self.addEventListener('install', (event) => {
       // ouverture est ainsi déjà à jour même si le bandeau a été fermé (« Plus
       // tard »). Le risque pour un onglet resté ouvert est traité par la fenêtre
       // de grâce d'un jour sur l'ancien cache (voir entretenirCaches).
+      //
+      // v53 : TOUJOURS en DERNIER, une fois l'app shell et les fichiers de
+      // index.html en cache. `skipWaiting()` ici (et non après un éventuel
+      // travail restant) est ce qui garantit qu'un téléphone ne reste pas sur
+      // l'ancienne version : sans lui, le nouveau worker attendrait la fermeture
+      // de TOUTES les fenêtres de l'app — ce que personne ne fait jamais.
       await self.skipWaiting();
     })()
   );
@@ -779,6 +797,12 @@ self.addEventListener('activate', (event) => {
       if (self.registration.navigationPreload) {
         await self.registration.navigationPreload.enable().catch(() => null);
       }
+      // v53 : on prend la main sur les pages DÉJÀ OUVERTES. Sans `clients.claim()`,
+      // un onglet chargé avant cette activation resterait servi par l'ancien
+      // worker jusqu'à son prochain rechargement — donc, en pratique, jusqu'à ce
+      // que l'utilisateur ferme l'app, ce qui n'arrive pas. C'est ce couple
+      // `skipWaiting` + `clients.claim` qui déclenche `controllerchange` côté
+      // page, et donc le bandeau « Une nouvelle version est disponible. ».
       await self.clients.claim();
     })()
   );

@@ -168,6 +168,14 @@ export default function ScreenAccueil({ onTerminer }) {
   const [trajet, setTrajet] = useState({ dx: 0, dy: -220 });
   const blocLogo = useRef(null);
 
+  // La photo n'est révélée qu'une fois réellement téléchargée (voir plus bas) :
+  // sur un premier lancement à Abidjan, elle peut arriver plusieurs secondes
+  // après le texte. Tant qu'elle n'est pas là, l'écran garde son dégradé crème,
+  // et les voiles restent éteints — un voile brun sur du crème donnerait un fond
+  // terne, exactement ce qu'on veut éviter.
+  const [photoPrete, setPhotoPrete] = useState(false);
+  const imageFond = useRef(null);
+
   // L'écran recouvre tout : la page dessous ne doit pas défiler sous le doigt
   // (ni laisser apparaître le fil entre deux images de l'animation). On rend la
   // main au démontage, en restaurant la valeur d'origine — d'autres écrans
@@ -204,6 +212,15 @@ export default function ScreenAccueil({ onTerminer }) {
     return () => window.removeEventListener('resize', mesurer);
   }, []);
 
+  // Photo déjà en cache (deuxième visite, ou service worker) : le navigateur a
+  // pu la charger avant que `onLoad` ne soit branché. Un contrôle au montage
+  // évite de rester sur l'écran crème alors que la scène est prête.
+  useEffect(() => {
+    if (imageFond.current?.complete && imageFond.current.naturalWidth > 0) {
+      setPhotoPrete(true);
+    }
+  }, []);
+
   /** Replie l'écran vers le haut (ou tout de suite si les animations sont réduites). */
   function commencer() {
     if (sortie) return;
@@ -223,7 +240,7 @@ export default function ScreenAccueil({ onTerminer }) {
   }
 
   const logo = `${baseApplication()}icons/icon-192.png`;
-  const photo = `${baseApplication()}${PHOTO_ACCUEIL}`;
+  const adressePhoto = `${baseApplication()}${PHOTO_ACCUEIL}`;
 
   return (
     <section
@@ -243,18 +260,28 @@ export default function ScreenAccueil({ onTerminer }) {
         '--accueil-dy': `${trajet.dy}px`,
       }}
     >
-      {/* 1. La photo, plein cadre. Le dégradé de la section reste dessous : si
-          l'image n'arrive pas (réseau coupé au tout premier lancement), l'écran
-          est crème, pas blanc. */}
-      <div
-        aria-hidden="true"
-        className="accueil-photo absolute inset-0 z-0"
-        style={{ backgroundImage: `url("${photo}")` }}
+      {/* 1. La photo, plein cadre. C'est une vraie `<img>` et non un
+          `background-image` : elle porte un `onLoad`, donc elle n'apparaît
+          qu'une fois téléchargée, en fondu. Le dégradé de la section reste
+          dessous : si l'image manque, l'écran est crème, jamais blanc. */}
+      <img
+        ref={imageFond}
+        src={adressePhoto}
+        alt=""
+        decoding="async"
+        onLoad={() => setPhotoPrete(true)}
+        className={`accueil-photo absolute inset-0 z-0 h-full w-full object-cover object-[center_62%] sm:object-[center_58%] ${
+          photoPrete ? 'accueil-photo--prete' : ''
+        }`}
       />
 
       {/* 2. Les voiles de lisibilité : crème en haut (titre foncé), brun sombre
-          en bas (le bouton orange se détache de l'eau orange). */}
-      <div aria-hidden="true" className="accueil-voiles absolute inset-0 z-0" />
+          en bas (le bouton orange se détache de l'eau orange). Ils suivent la
+          photo : éteints tant qu'elle n'est pas là. */}
+      <div
+        aria-hidden="true"
+        className={`accueil-voiles absolute inset-0 z-0 ${photoPrete ? 'accueil-voiles--prets' : ''}`}
+      />
 
       {/* 3. Le point GPS. Il vit dans son propre calque plein écran, au-dessus du
           contenu (z-30) : il traverse ainsi le nom et le slogan sans être rogné
@@ -273,12 +300,15 @@ export default function ScreenAccueil({ onTerminer }) {
               l'image qu'elle contient qui rebondit. */}
           <div ref={blocLogo} className="accueil-bloc-logo">
             <span className="accueil-logo flex h-24 w-24 items-center justify-center rounded-[30px] bg-white/85 p-2 shadow-[0_18px_45px_rgba(120,50,0,0.3)] ring-1 ring-white/90">
+              {/* `bg-primary-light` : le temps que l'icône arrive (premier
+                  lancement, réseau froid), on voit sa couleur, pas un carré
+                  blanc vide. */}
               <img
                 src={logo}
                 alt=""
                 width="80"
                 height="80"
-                className="h-full w-full rounded-[22px] object-cover"
+                className="h-full w-full rounded-[22px] bg-primary-light object-cover"
               />
             </span>
             {/* Le drapeau est posé en ABSOLU sous le logo : s'il participait au

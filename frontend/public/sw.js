@@ -454,6 +454,16 @@
 //       • RegisterEstablishment.jsx change (nouvelle empreinte index-*.js) :
 //         nouveau nom de cache, sinon un téléphone déjà installé garderait
 //         l'ancien formulaire avec l'ancienne présélection.
+// v56 : photo d'accueil en fondu, logo de repli (03/12).
+//       • Au premier lancement sur un réseau froid, la photo du pont (105 Ko)
+//         arrive plusieurs secondes après le texte : les voiles sombres
+//         tombaient alors sur le crème (fond brun terne) et le logo affichait un
+//         carré blanc vide. La photo est désormais une `<img>` révélée en fondu
+//         une fois réellement chargée, les voiles ne s'allument qu'avec elle
+//         (sous `prefers-reduced-motion`, tout apparaît d'un coup), et l'icône
+//         repose sur un fond orange au lieu du blanc.
+//       • ScreenAccueil.jsx et theme.css changent : nouvelles empreintes
+//         index-*.js / index-*.css, donc nouveau nom de cache.
 // v55 : nouvel écran d'accueil animé (03/12).
 //       • components/ScreenAccueil.jsx : la photo du pont d'Abidjan au coucher
 //         du soleil (public/fond-accueil.jpg, compressée de 1,6 Mo à 105 Ko)
@@ -506,7 +516,7 @@
 //         20 minutes : une page laissée ouverte apprend ainsi le déploiement.
 //       • RegisterEstablishment.jsx, MiseAJourPWA.jsx et sw.js changent :
 //         nouvelles empreintes index-*.js, donc nouveau nom de cache.
-const VERSION = 'v55';
+const VERSION = 'v56';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

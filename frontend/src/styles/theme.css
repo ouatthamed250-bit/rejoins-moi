@@ -658,14 +658,16 @@ html[data-fond='blanc'] body {
   position: relative;
 }
 
-/* Photo de fond. La section garde le dégradé chaleureux en dessous : si la photo
-   tarde ou manque (première visite sur un réseau lent), l'écran reste crème au
-   lieu de devenir blanc. `background-position` verticale : sur un écran large
-   (paysage/desktop), le pont et l'eau — le sujet — restent visibles. */
+/* Photo de fond (balise `<img>`, voir ScreenAccueil.jsx). Elle n'apparaît
+   qu'une fois réellement chargée : le premier écran montre alors le dégradé
+   crème, jamais un cadre vide, et la scène se révèle en fondu — un mouvement de
+   plus, gratuit, qui évite le « clac » d'une image posée d'un coup. */
 .accueil-photo {
-  background-position: center 62%;
-  background-repeat: no-repeat;
-  background-size: cover;
+  opacity: 0;
+  transition: opacity 700ms ease;
+}
+.accueil-photo--prete {
+  opacity: 1;
 }
 
 /* Voiles de lisibilité, dans cet ordre :
@@ -692,6 +694,14 @@ html[data-fond='blanc'] body {
       rgba(66, 28, 4, 0.26) 29%,
       rgba(78, 36, 8, 0) 46%
     );
+  opacity: 0;
+  transition: opacity 700ms ease;
+}
+/* Sans photo, les voiles n'ont rien à protéger : un voile brun sur le crème
+   donnerait exactement le fond terne qu'on veut éviter. Ils suivent donc la
+   photo, jamais l'inverse. */
+.accueil-voiles--prets {
+  opacity: 1;
 }
 
 /* ── 1) Le point GPS ──
@@ -880,13 +890,15 @@ html[data-fond='blanc'] body {
     opacity: 1 !important;
     transform: none !important;
   }
-}
-
-/* Grand écran : la photo est recadrée plus haut (le pont reste dans le cadre).
-   La colonne de contenu, elle, est bornée dans le JSX (`max-w-[420px]`) : un
-   slogan étiré sur 1 400 px ne se lit pas. */
-@media (min-width: 640px) {
-  .accueil-photo {
-    background-position: center 58%;
+  /* Le fondu de la photo n'est plus un mouvement acceptable : elle apparaît
+     d'un coup quand elle arrive (ou pas du tout, et l'écran reste crème). */
+  .accueil-photo,
+  .accueil-voiles {
+    transition: none !important;
   }
 }
+
+/* Le recadrage de la photo sur grand écran est porté par `object-position`
+   dans le JSX (`sm:object-[center_58%]`), aux côtés de l'image : la colonne de
+   contenu, elle, est bornée (`max-w-[420px]`), car un slogan étiré sur 1 400 px
+   ne se lit pas. */

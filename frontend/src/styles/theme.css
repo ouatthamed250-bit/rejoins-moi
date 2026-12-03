@@ -626,3 +626,267 @@ html[data-fond='blanc'] body {
   background-color: var(--color-surface);
 }
 
+/* ==========================================================================
+   ÉCRAN D'ACCUEIL ANIMÉ (v55)
+   ==========================================================================
+   L'écran de première ouverture (components/ScreenAccueil.jsx) raconte une
+   histoire de 2,6 s : un point GPS apparaît au centre, tourne sur lui-même une
+   seconde (le temps de « chercher »), monte se fixer au centre du logo « R » —
+   qui rebondit à l'instant du contact —, puis le nom, le slogan, le drapeau et
+   le bouton arrivent dans cet ordre.
+
+   Pourquoi les keyframes sont ICI et non dans tailwind.config.js :
+    - le vocabulaire Tailwind (`animate-fade-up`) sert des entrées courtes et
+      réutilisables ; ici chaque étape est calée au millième sur la précédente,
+      et le bouton superpose deux animations (apparition + pulsation) ;
+    - ces retards n'ont de sens que sur cet écran, autant qu'ils meurent avec
+      lui plutôt que de polluer la feuille compilée de toute l'application.
+
+   Toutes les durées sont exprimées en millisecondes et les positions du point
+   GPS en variables (`--accueil-dx` / `--accueil-dy`), posées par le composant :
+   il mesure une seule fois l'écart entre le centre de l'écran et le centre du
+   logo, si bien que le trajet tombe juste sur n'importe quelle taille d'écran
+   (téléphone court, tablette, desktop) sans valeur écrite en dur.
+
+   `prefers-reduced-motion` : le bloc final rend TOUT visible d'un coup et
+   retire le point GPS. Ce n'est pas une dégradation subie, c'est le réglage
+   demandé par l'utilisateur (App.jsx retire alors l'écran sans glissement). */
+
+/* Cadre de mesure du logo : il ne bouge pas (l'animation porte sur l'image
+   qu'il contient), c'est donc sa boîte que le composant mesure. */
+.accueil-bloc-logo {
+  position: relative;
+}
+
+/* Photo de fond. La section garde le dégradé chaleureux en dessous : si la photo
+   tarde ou manque (première visite sur un réseau lent), l'écran reste crème au
+   lieu de devenir blanc. `background-position` verticale : sur un écran large
+   (paysage/desktop), le pont et l'eau — le sujet — restent visibles. */
+.accueil-photo {
+  background-position: center 62%;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+/* Voiles de lisibilité, dans cet ordre :
+   - en HAUT, un voile crème qui s'efface vers le milieu : le titre foncé et le
+     slogan orange reposent sur une zone presque opaque, sans bande nette ;
+   - en BAS, un voile brun sombre qui monte : il sépare le bouton orange de
+     l'eau orange de la photo (contraste) et fait « asseoir » l'action.
+   Deux dégradés superposés plutôt qu'un filtre global : un `brightness` aurait
+   éteint les couleurs de la photo, ici la scène reste vive au centre. */
+.accueil-voiles {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 249, 241, 0.95) 0%,
+      rgba(255, 245, 233, 0.88) 24%,
+      rgba(255, 238, 219, 0.56) 40%,
+      rgba(255, 228, 194, 0.14) 54%,
+      rgba(255, 222, 186, 0) 64%
+    ),
+    linear-gradient(
+      0deg,
+      rgba(44, 15, 0, 0.8) 0%,
+      rgba(55, 21, 2, 0.6) 13%,
+      rgba(66, 28, 4, 0.26) 29%,
+      rgba(78, 36, 8, 0) 46%
+    );
+}
+
+/* ── 1) Le point GPS ──
+   Un disque orange de 26 px posé au centre exact de l'écran, avec le pin de
+   localisation en blanc. C'est le pin — asymétrique, la pointe vers le bas — qui
+   rend la rotation visible : un simple disque tournerait sans qu'on le voie.
+   L'ombre et l'anneau diffus le détachent du ciel clair. */
+.accueil-point {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--color-primary, #ff7a18);
+  color: #ffffff;
+  box-shadow:
+    0 8px 20px rgba(249, 104, 11, 0.45),
+    0 0 0 6px rgba(255, 122, 24, 0.16);
+  animation: accueilPointGps 2000ms linear both;
+  will-change: transform, opacity;
+}
+
+/* Entrée (0 → 6 %), rotation d'une seconde (6 → 56 %), trajet de 720 ms
+   (56 → 92 %), effacement sur place (92 → 100 %). Les `animation-timing-function`
+   posées dans les étapes remplacent la fonction globale (`linear`) : la rotation
+   doit être régulière, le trajet doit démarrer vite et se poser en douceur.
+   Le `translate(-50%, -50%)` centre le disque sur son point d'ancrage ; le
+   second `translate` porte le déplacement mesuré, et le `rotate` s'applique
+   autour du centre du disque (ordre gauche → droite : la rotation ne dévie donc
+   jamais la trajectoire). */
+@keyframes accueilPointGps {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0, 0) rotate(0deg) scale(0.4);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  6% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(0, 0) rotate(0deg) scale(1);
+    animation-timing-function: linear;
+  }
+  56% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(0, 0) rotate(360deg) scale(1);
+    animation-timing-function: cubic-bezier(0.34, 0, 0.2, 1);
+  }
+  92% {
+    opacity: 1;
+    transform: translate(-50%, -50%)
+      translate(var(--accueil-dx, 0px), var(--accueil-dy, -220px)) rotate(360deg)
+      scale(0.92);
+    animation-timing-function: ease-out;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%)
+      translate(var(--accueil-dx, 0px), var(--accueil-dy, -220px)) rotate(360deg)
+      scale(0.3);
+  }
+}
+
+/* ── 2) Le logo « R » ──
+   Il est invisible jusqu'à 1,78 s — exactement l'instant où le point GPS touche
+   son centre — puis rebondit (dépassement à 112 %, retour, petite oscillation
+   finale). `both` est indispensable : sans lui, le logo resterait visible
+   pendant tout le trajet du point et l'histoire n'aurait plus de sens. */
+.accueil-logo {
+  animation: accueilLogoRebond 640ms cubic-bezier(0.34, 1.56, 0.64, 1) 1780ms both;
+  will-change: transform, opacity;
+}
+@keyframes accueilLogoRebond {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  76% {
+    transform: scale(0.97);
+  }
+  90% {
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ── 3) Le titre, le slogan, le message ──
+   Même mouvement pour les trois, décalé de 120 ms à chaque fois : un fondu qui
+   monte de 10 px, jamais plus — au-delà, le texte « saute » et l'écran paraît
+   brouillon sur un petit téléphone. */
+.accueil-titre {
+  animation: accueilFondu 560ms cubic-bezier(0.22, 1, 0.36, 1) 1960ms both;
+}
+.accueil-slogan {
+  animation: accueilFondu 560ms cubic-bezier(0.22, 1, 0.36, 1) 2080ms both;
+}
+.accueil-message {
+  animation: accueilFondu 600ms cubic-bezier(0.22, 1, 0.36, 1) 2200ms both;
+}
+@keyframes accueilFondu {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── 4) Le drapeau ivoirien ──
+   Il glisse depuis le bas (18 px) en même temps qu'il grandit un peu : le
+   mouvement se lit comme « on hisse le drapeau », pas comme un simple fondu. */
+.accueil-drapeau {
+  animation: accueilDrapeau 620ms cubic-bezier(0.22, 1, 0.36, 1) 2060ms both;
+}
+@keyframes accueilDrapeau {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.82);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ── 5) Le bouton « Commencer » ──
+   Il apparaît TÔT (700 ms) : l'animation raconte la marque, elle ne doit pas
+   retarder le premier geste. Seule son opacité est animée, jamais son
+   `transform` — `.btn` s'appuie dessus pour l'effet d'enfoncement
+   (`active:scale-*`), une animation de transform le neutraliserait.
+   La pulsation, elle, commence quand l'histoire est finie : un anneau orange
+   qui s'élargit et s'efface, comme un appel. */
+.accueil-cta {
+  animation:
+    accueilApparait 520ms cubic-bezier(0.22, 1, 0.36, 1) 700ms both,
+    accueilPouls 2.8s ease-out 1400ms infinite;
+}
+@keyframes accueilApparait {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+/* L'ombre de base de `.btn-primary` est reprise dans les deux étapes : sans
+   cela, la pulsation l'effacerait et le bouton perdrait son relief. */
+@keyframes accueilPouls {
+  0%,
+  100% {
+    box-shadow:
+      var(--shadow-button),
+      0 0 0 0 rgba(255, 122, 24, 0.45);
+  }
+  70% {
+    box-shadow:
+      var(--shadow-button),
+      0 0 0 16px rgba(255, 122, 24, 0);
+  }
+}
+
+/* Réglage « réduire les animations » : tout est là, tout de suite. Le point GPS
+   disparaît (il n'a plus rien à raconter), et les éléments animés reprennent
+   leur état final — sans `!important`, les animations en `both` gagneraient. */
+@media (prefers-reduced-motion: reduce) {
+  .accueil-point {
+    display: none;
+  }
+  .accueil-logo,
+  .accueil-titre,
+  .accueil-slogan,
+  .accueil-message,
+  .accueil-drapeau,
+  .accueil-cta {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* Grand écran : la photo est recadrée plus haut (le pont reste dans le cadre).
+   La colonne de contenu, elle, est bornée dans le JSX (`max-w-[420px]`) : un
+   slogan étiré sur 1 400 px ne se lit pas. */
+@media (min-width: 640px) {
+  .accueil-photo {
+    background-position: center 58%;
+  }
+}

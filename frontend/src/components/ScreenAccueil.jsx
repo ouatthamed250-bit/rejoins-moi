@@ -12,6 +12,26 @@
 //    apparaît déjà prêt quand « Commencer » fait glisser l'accueil vers le haut.
 //    Le défilement du corps est verrouillé pendant ce temps (voir plus bas).
 //
+// v55 — l'entrée est devenue une petite histoire (les détails d'animation sont
+// dans la section « ÉCRAN D'ACCUEIL ANIMÉ » de src/styles/theme.css) :
+//   1. un point GPS apparaît au centre de l'écran et tourne sur lui-même 1 s ;
+//   2. il monte se fixer au centre du logo « R » ;
+//   3. le logo jaillit à l'instant du contact ;
+//   4. le nom et le slogan arrivent en fondu, le drapeau glisse sous le logo.
+// Le point part du centre de l'ÉCRAN et doit atterrir sur le centre du LOGO :
+// cet écart dépend de la taille de l'écran (téléphone court, tablette, desktop),
+// d'où une mesure unique au montage (`getBoundingClientRect`) qui alimente deux
+// variables CSS (`--accueil-dx` / `--accueil-dy`). Aucune valeur n'est écrite en
+// dur, et il n'y a aucun calcul par image : le trajet est une simple animation
+// CSS, que le navigateur peut jouer sur le compositeur.
+//
+// La photo de fond (public/fond-accueil.jpg, le pont d'Abidjan au coucher du
+// soleil) pèse 105 Ko après compression (1,6 Mo à la source) : elle est servie
+// par la règle « cache d'abord » du service worker dès la première ouverture,
+// donc elle n'est PAS dans le précache — inutile de retarder l'installation de
+// l'app pour une image qui ne sert qu'une fois. Si elle tarde ou manque, le
+// dégradé chaleureux de la section reste visible dessous : jamais d'écran blanc.
+//
 // Le drapeau de première visite vit dans localStorage sous la clé
 // `rejoinsmoi.accueilVu` — même famille que `rejoinsmoi.installationIgnoree`
 // (utils/pwa.js), pour que « vider la mémoire du téléphone » se lise au même
@@ -20,11 +40,13 @@
 // ouverture, jamais il ne retient l'utilisateur.
 //
 // Accessibilité : tout le texte est du vrai texte HTML (le lecteur d'écran lit
-// le message, pas une image) et l'illustration est `aria-hidden`. Avec
-// `prefers-reduced-motion`, l'écran disparaît d'un coup au lieu de glisser : un
-// mouvement de 520 ms est exactement ce que ce réglage demande d'éviter.
+// le message, pas une image) ; la photo, le point GPS et le drapeau sont
+// `aria-hidden` (décoratifs). Avec `prefers-reduced-motion`, l'entrée animée est
+// supprimée par le CSS (tout est visible tout de suite, sans point GPS) et
+// l'écran disparaît d'un coup au lieu de glisser : un mouvement de 520 ms est
+// exactement ce que ce réglage demande d'éviter.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Icon } from './Icons.jsx';
 
@@ -36,21 +58,25 @@ const DUREE_SORTIE = 520;
 
 /**
  * Dégradé chaleureux de la maquette : orange clair en haut, jaune pâle au
- * milieu, ivoire en bas. Écrit ici plutôt que dans theme.css parce qu'il
- * n'appartient qu'à cet écran : le reste de l'application garde la rampe
- * d'en-tête (`--gradient-header`), qu'il ne faut pas modifier.
+ * milieu, ivoire en bas. Il ne se voit plus qu'en REPLIS, sous la photo (le
+ * temps qu'elle arrive, ou si elle manque) — mais c'est lui qui garantit qu'un
+ * premier lancement hors ligne ne montre jamais un écran blanc. Écrit ici plutôt
+ * que dans theme.css parce qu'il n'appartient qu'à cet écran : le reste de
+ * l'application garde la rampe d'en-tête (`--gradient-header`), qu'il ne faut
+ * pas modifier.
  */
 const DEGRADE_ACCUEIL =
   'linear-gradient(180deg, #FFB877 0%, #FFD3A2 20%, #FFE9C6 46%, #FFF6E6 72%, #FFFCF6 100%)';
 
 /**
- * Fondu du haut de l'illustration : elle se dissout dans le dégradé au lieu de
- * poser une bande nette au milieu de l'écran (même intention que `.fondu-entete`
- * sous la barre du haut, mais ici en masque CSS, car l'illustration est un SVG
- * posé en bas).
+ * Photo de fond : le pont d'Abidjan au coucher du soleil.
+ *
+ * Elle vit dans `public/` (servie telle quelle, sans hachage) et se référence
+ * donc à la main avec la base de déploiement : sur GitHub Pages l'application
+ * est dans `/rejoins-moi/`, et un chemin en dur `/fond-accueil.jpg` renverrait
+ * une 404.
  */
-const MASQUE_ILLUSTRATION =
-  'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.6) 10%, rgba(0,0,0,0.95) 26%, #000 40%)';
+const PHOTO_ACCUEIL = 'fond-accueil.jpg';
 
 /** L'utilisateur a-t-il demandé à réduire les animations (réglage du téléphone) ? */
 function mouvementReduit() {
@@ -99,93 +125,26 @@ function baseApplication() {
 
 
 /**
- * Illustration du bas : le pont d'Abidjan au coucher du soleil (dessin SVG).
+ * Drapeau de la Côte d'Ivoire : trois bandes verticales — orange, blanc, vert.
  *
- * Pourquoi un SVG dessiné plutôt qu'une photo « libre de droits » ?
- *  - Aucun fichier à télécharger : sur le réseau d'Abidjan, une photo de 200 Ko
- *    pèserait plus lourd que tout le reste de cet écran, et il faudrait la
- *    précacher (nouveau fichier dans sw.js) pour qu'elle survive hors ligne.
- *  - Les couleurs viennent de la palette (orange, ivoire, encre chaude) : la
- *    scène se fond dans le dégradé au lieu de poser une vignette étrangère.
- * Le dessin est purement décoratif (`aria-hidden`) : aucune information ne vit
- * dedans, tout ce qui compte est écrit à côté.
+ * Pourquoi un SVG inline plutôt qu'un emoji 🇨🇮 ou une image ?
+ *  - l'emoji drapeau n'est pas rendu sur toutes les versions d'Android (il
+ *    retombe sur un rectangle contenant « CI ») : un drapeau qui dépend du
+ *    clavier du téléphone n'est pas un drapeau ;
+ *  - une image de plus, c'est une requête de plus sur le premier écran.
+ * Trois rectangles, quelques centaines d'octets de balisage, couleurs
+ * officielles (orange #FF8200, vert #009E60). Purement décoratif : le pays n'a
+ * pas besoin d'être annoncé par un lecteur d'écran, le slogan porte le message.
  */
-function PontAuCoucherDuSoleil() {
+function DrapeauCoteDIvoire() {
   return (
-    <svg
-      viewBox="0 0 390 260"
-      preserveAspectRatio="xMidYMax slice"
-      className="block h-full w-full"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <defs>
-        {/* Halo du soleil : chaud au centre, transparent sur les bords. */}
-        <radialGradient id="haloAccueil" cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0%" stopColor="#FFF0C4" stopOpacity="0.95" />
-          <stop offset="55%" stopColor="#FFC98B" stopOpacity="0.5" />
-          <stop offset="100%" stopColor="#FFB877" stopOpacity="0" />
-        </radialGradient>
-        {/* Lagune : elle s'éclaircit vers le bas et se dissout dans l'ivoire. */}
-        <linearGradient id="eauAccueil" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#FFB87C" stopOpacity="0.75" />
-          <stop offset="55%" stopColor="#FFD8A8" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#FFFCF6" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-
-      {/* Ciel : soleil bas et halo. */}
-      <circle cx="292" cy="88" r="64" fill="url(#haloAccueil)" />
-      <circle cx="292" cy="88" r="26" fill="#FFE2B4" />
-
-      {/* Oiseaux, très légers : ils donnent l'échelle du ciel. */}
-      <g fill="none" stroke="#8C4A22" strokeWidth="1.3" strokeLinecap="round" opacity="0.35">
-        <path d="M150 62q5-5 10 0q5-5 10 0" />
-        <path d="M176 52q4-4 8 0q4-4 8 0" />
-      </g>
-
-      {/* Plateau : silhouettes d'immeubles derrière le pont. */}
-      <g fill="#A96E3F" opacity="0.4">
-        <rect x="18" y="134" width="14" height="50" rx="2" />
-        <rect x="36" y="150" width="10" height="34" rx="2" />
-        <rect x="50" y="120" width="18" height="64" rx="2" />
-        <rect x="72" y="152" width="9" height="32" rx="2" />
-        <rect x="85" y="136" width="13" height="48" rx="2" />
-        <rect x="330" y="138" width="14" height="46" rx="2" />
-        <rect x="348" y="122" width="16" height="62" rx="2" />
-        <rect x="368" y="146" width="12" height="38" rx="2" />
-      </g>
-
-      {/* Lagune et traînée de lumière sous le soleil. */}
-      <rect x="0" y="176" width="390" height="84" fill="url(#eauAccueil)" />
-      <ellipse cx="292" cy="186" rx="50" ry="5" fill="#FFF3D6" opacity="0.65" />
-      <rect x="248" y="192" width="88" height="3" rx="1.5" fill="#FFF3D6" opacity="0.4" />
-
-      {/* Le pont : tablier, piles, haubans — en silhouette chaude. */}
-      <g fill="none" stroke="#8C4A22" strokeLinecap="round">
-        <path d="M-6 178C96 171 292 182 396 170" strokeWidth="7" opacity="0.95" />
-        <path d="M118 104v76" strokeWidth="8" />
-        <path d="M258 104v76" strokeWidth="8" />
-        <path d="M108 128h20" strokeWidth="4" />
-        <path d="M248 128h20" strokeWidth="4" />
-        <g strokeWidth="1.5" opacity="0.6">
-          <path d="M118 110 40 176M118 110 66 176M118 110 92 175M118 110 144 174M118 110 170 173M118 110 196 172" />
-          <path d="M258 110 206 172M258 110 232 172M258 110 284 171M258 110 310 171M258 110 336 170M258 110 362 170" />
-        </g>
-        {/* Reflets des piles, dans l'eau. */}
-        <g strokeWidth="3" opacity="0.18">
-          <path d="M118 184v16M258 184v16" />
-        </g>
-      </g>
-
-      {/* Palmiers au premier plan : l'Abidjan des quartiers, pas une carte postale. */}
-      <g fill="none" stroke="#7C441F" strokeWidth="2.6" strokeLinecap="round" opacity="0.55">
-        <path d="M18 260c3-18 7-32 16-46" />
-        <path d="M34 214c-10-7-21-7-30-1M34 214c10-9 22-10 31-4M34 214c-6-11-9-22-5-32M34 214c6-9 11-19 11-29" />
-        <path d="M372 260c-3-17-6-30-14-44" />
-        <path d="M358 216c-10-6-20-5-28 1M358 216c9-8 21-8 28-1M358 216c-5-10-6-20-2-29M358 216c5-8 8-17 8-26" />
-      </g>
-    </svg>
+    <span className="accueil-drapeau inline-flex h-[20px] w-[30px] overflow-hidden rounded-[3px] shadow-[0_3px_10px_rgba(60,20,0,0.35)] ring-1 ring-white/70">
+      <svg viewBox="0 0 30 20" className="h-full w-full" aria-hidden="true" focusable="false">
+        <rect width="10" height="20" fill="#FF8200" />
+        <rect x="10" width="10" height="20" fill="#FFFFFF" />
+        <rect x="20" width="10" height="20" fill="#009E60" />
+      </svg>
+    </span>
   );
 }
 
@@ -202,6 +161,13 @@ export default function ScreenAccueil({ onTerminer }) {
   const [sortie, setSortie] = useState(false);
   const minuteur = useRef(null);
 
+  // Écart entre le centre de l'écran (d'où part le point GPS) et le centre du
+  // logo (où il doit se fixer), en pixels. Valeur de repli volontairement
+  // générique (`-220px`, le haut d'un téléphone courant) : si la mesure échoue,
+  // le point vise encore à peu près juste au lieu de traverser l'écran de biais.
+  const [trajet, setTrajet] = useState({ dx: 0, dy: -220 });
+  const blocLogo = useRef(null);
+
   // L'écran recouvre tout : la page dessous ne doit pas défiler sous le doigt
   // (ni laisser apparaître le fil entre deux images de l'animation). On rend la
   // main au démontage, en restaurant la valeur d'origine — d'autres écrans
@@ -215,6 +181,30 @@ export default function ScreenAccueil({ onTerminer }) {
     };
   }, []);
 
+  // Mesure du trajet du point GPS — une seule fois, avant la première peinture
+  // (`useLayoutEffect`), pour que le point démarre déjà avec la bonne cible.
+  // On mesure la BOÎTE du logo (`.accueil-bloc-logo`), pas l'image : l'image est
+  // animée en `scale`, et un rectangle mesuré pendant le rebond serait faux.
+  // Le `resize` ne rejoue pas l'animation (elle est déjà partie), il corrige la
+  // cible si la fenêtre change de taille pendant les deux secondes d'entrée.
+  useLayoutEffect(() => {
+    if (mouvementReduit()) return undefined;
+
+    function mesurer() {
+      const boite = blocLogo.current?.getBoundingClientRect();
+      if (!boite || !boite.width) return;
+      setTrajet({
+        dx: Math.round(boite.left + boite.width / 2 - window.innerWidth / 2),
+        dy: Math.round(boite.top + boite.height / 2 - window.innerHeight / 2),
+      });
+    }
+
+    mesurer();
+    window.addEventListener('resize', mesurer);
+    return () => window.removeEventListener('resize', mesurer);
+  }, []);
+
+  /** Replie l'écran vers le haut (ou tout de suite si les animations sont réduites). */
   function commencer() {
     if (sortie) return;
 
@@ -233,6 +223,7 @@ export default function ScreenAccueil({ onTerminer }) {
   }
 
   const logo = `${baseApplication()}icons/icon-192.png`;
+  const photo = `${baseApplication()}${PHOTO_ACCUEIL}`;
 
   return (
     <section
@@ -246,67 +237,89 @@ export default function ScreenAccueil({ onTerminer }) {
         transform: sortie ? 'translateY(-100%)' : 'translateY(0)',
         transition: `transform ${DUREE_SORTIE}ms cubic-bezier(0.4, 0, 0.2, 1)`,
         willChange: 'transform',
+        // Le point GPS part du centre de l'écran : ces deux variables portent
+        // l'écart mesuré jusqu'à son centre logo (voir l'effet plus haut).
+        '--accueil-dx': `${trajet.dx}px`,
+        '--accueil-dy': `${trajet.dy}px`,
       }}
     >
-      {/* Illustration posée en bas, fondue dans le dégradé par un masque CSS :
-          le pont surgit de l'ivoire au lieu de poser une bande nette. */}
+      {/* 1. La photo, plein cadre. Le dégradé de la section reste dessous : si
+          l'image n'arrive pas (réseau coupé au tout premier lancement), l'écran
+          est crème, pas blanc. */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-0 h-[220px] select-none sm:h-[280px]"
-        style={{ WebkitMaskImage: MASQUE_ILLUSTRATION, maskImage: MASQUE_ILLUSTRATION }}
-      >
-        <PontAuCoucherDuSoleil />
+        className="accueil-photo absolute inset-0 z-0"
+        style={{ backgroundImage: `url("${photo}")` }}
+      />
+
+      {/* 2. Les voiles de lisibilité : crème en haut (titre foncé), brun sombre
+          en bas (le bouton orange se détache de l'eau orange). */}
+      <div aria-hidden="true" className="accueil-voiles absolute inset-0 z-0" />
+
+      {/* 3. Le point GPS. Il vit dans son propre calque plein écran, au-dessus du
+          contenu (z-30) : il traverse ainsi le nom et le slogan sans être rogné
+          par un parent, et sans jamais gêner un clic (`pointer-events-none`). */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30">
+        <span className="accueil-point">
+          <Icon name="mapPin" size={17} strokeWidth={2.4} />
+        </span>
       </div>
 
-      {/* Contenu : logo, nom, slogan, message, puis le bouton au-dessus de
-          l'illustration. `paddingBottom` réserve la hauteur du pont (et la zone
-          sûre des iPhone à encoche) pour que le bouton ne le recouvre jamais. */}
-      <div
-        className="ecran relative z-10 flex h-full flex-col overflow-y-auto pt-10 text-center"
-        style={{ paddingBottom: 'calc(240px + env(safe-area-inset-bottom, 0px))' }}
-      >
-        <div className="animate-fade-up flex flex-col items-center">
-          <span className="flex h-20 w-20 items-center justify-center rounded-[26px] bg-white/70 p-1.5 shadow-card ring-1 ring-white/80">
-            <img
-              src={logo}
-              alt=""
-              width="68"
-              height="68"
-              className="h-full w-full rounded-[20px] object-cover"
-            />
-          </span>
+      {/* 4. Le contenu. `overflow-y-auto` : sur un très petit écran (ou avec un
+          zoom de police), le bloc défile au lieu d'écraser le bouton. */}
+      <div className="relative z-10 flex h-full flex-col overflow-y-auto text-center">
+        <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col items-center px-6 pt-[calc(30px+env(safe-area-inset-top,0px))] sm:justify-center sm:pb-10">
+          {/* La boîte mesurée par le point GPS : elle ne bouge pas, c'est
+              l'image qu'elle contient qui rebondit. */}
+          <div ref={blocLogo} className="accueil-bloc-logo">
+            <span className="accueil-logo flex h-24 w-24 items-center justify-center rounded-[30px] bg-white/85 p-2 shadow-[0_18px_45px_rgba(120,50,0,0.3)] ring-1 ring-white/90">
+              <img
+                src={logo}
+                alt=""
+                width="80"
+                height="80"
+                className="h-full w-full rounded-[22px] object-cover"
+              />
+            </span>
+            {/* Le drapeau est posé en ABSOLU sous le logo : s'il participait au
+                flux, la boîte mesurée grandirait de sa hauteur et le point GPS
+                viserait 15 px trop bas. Le centrage est porté par ce parent,
+                l'animation par le drapeau lui-même (deux `transform` distincts). */}
+            <span className="pointer-events-none absolute -bottom-[34px] left-1/2 -translate-x-1/2">
+              <DrapeauCoteDIvoire />
+            </span>
+          </div>
+
           {/* Le nom de l'application est le VRAI titre de l'écran : un lecteur
               d'écran annonce « Rejoins’Moi », pas « image ». */}
           <h1
             id="titre-accueil"
-            className="mt-4 font-display text-[34px] font-bold leading-none tracking-tight text-ink"
+            className="accueil-titre mt-12 font-display text-[34px] font-bold leading-none tracking-tight text-ink"
           >
             Rejoins’Moi
           </h1>
-          <p className="mt-2 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-dark">
+          <p className="accueil-slogan mt-2 text-[13px] font-bold uppercase tracking-[0.16em] text-primary-dark [text-shadow:0_1px_0_rgba(255,255,255,0.6)]">
             Découvrez · Rencontrez · Avancez
           </p>
-          <p className="mt-4 max-w-[290px] text-[13.5px] font-normal leading-relaxed text-ink-muted">
+          <p className="accueil-message mt-4 max-w-[290px] text-[13.5px] font-normal leading-relaxed text-ink-muted">
             Bienvenue dans le digital. Rejoins’Moi vous rassemble tous.
           </p>
         </div>
 
-        {/* Pousse le bouton en bas du bloc utile, juste au-dessus du pont. */}
-        <div aria-hidden="true" className="min-h-6 flex-1" />
-
         {/* `btn` porte les utilitaires flex : sans lui, `.btn-primary` seul
             n'aligne pas le chevron et le pose sous le texte. */}
-        <button
-          type="button"
-          data-bouton-commencer=""
-          onClick={commencer}
-          className="btn btn-primary mx-auto w-full max-w-[320px] py-4 text-base"
-        >
-          Commencer
-          <Icon name="chevronRight" size={18} />
-        </button>
+        <div className="mx-auto w-full max-w-[420px] shrink-0 px-6 pb-[calc(28px+env(safe-area-inset-bottom,0px))]">
+          <button
+            type="button"
+            data-bouton-commencer=""
+            onClick={commencer}
+            className="accueil-cta btn btn-primary w-full py-4 text-base"
+          >
+            Commencer
+            <Icon name="chevronRight" size={18} />
+          </button>
+        </div>
       </div>
     </section>
   );
 }
-

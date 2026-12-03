@@ -454,6 +454,21 @@
 //       • RegisterEstablishment.jsx change (nouvelle empreinte index-*.js) :
 //         nouveau nom de cache, sinon un téléphone déjà installé garderait
 //         l'ancien formulaire avec l'ancienne présélection.
+// v55 : nouvel écran d'accueil animé (03/12).
+//       • components/ScreenAccueil.jsx : la photo du pont d'Abidjan au coucher
+//         du soleil (public/fond-accueil.jpg, compressée de 1,6 Mo à 105 Ko)
+//         remplace l'illustration SVG. L'entrée est animée : un point GPS
+//         apparaît au centre et tourne une seconde, monte se fixer au centre du
+//         logo « R » (qui rebondit au contact), puis le nom, le slogan et le
+//         drapeau ivoirien arrivent ; le bouton « Commencer » pulse. Le trajet
+//         du point est mesuré au montage (centre écran → centre logo) et passé
+//         en variables CSS : il tombe juste sur toutes les tailles d'écran.
+//       • src/styles/theme.css : section « ÉCRAN D'ACCUEIL ANIMÉ » (keyframes,
+//         voiles de lisibilité sur la photo) — tout est neutralisé sous
+//         `prefers-reduced-motion`.
+//       • ScreenAccueil.jsx et theme.css changent : nouvelles empreintes
+//         index-*.js / index-*.css, donc nouveau nom de cache — sinon un
+//         téléphone déjà installé garderait l'ancien écran, sans animation.
 // v54 : bouton « Forcer la mise à jour » dans le profil + filet de sécurité du
 //       bandeau (30/11).
 //       • pages/Profile.jsx : nouvelle carte « Application » tout en bas, avec la
@@ -491,7 +506,7 @@
 //         20 minutes : une page laissée ouverte apprend ainsi le déploiement.
 //       • RegisterEstablishment.jsx, MiseAJourPWA.jsx et sw.js changent :
 //         nouvelles empreintes index-*.js, donc nouveau nom de cache.
-const VERSION = 'v54';
+const VERSION = 'v55';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

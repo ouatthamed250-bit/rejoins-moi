@@ -705,7 +705,7 @@ html[data-fond='blanc'] body {
 }
 
 /* ── 1) Le point GPS ──
-   Un disque orange de 26 px posé au centre exact de l'écran, avec le pin de
+   Un disque orange de 28 px posé au centre exact de l'écran, avec le pin de
    localisation en blanc. C'est le pin — asymétrique, la pointe vers le bas — qui
    rend la rotation visible : un simple disque tournerait sans qu'on le voie.
    L'ombre et l'anneau diffus le détachent du ciel clair. */

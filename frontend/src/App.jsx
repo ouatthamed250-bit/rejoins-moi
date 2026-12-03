@@ -54,10 +54,12 @@ import InstallAppButton from './components/InstallAppButton.jsx';
 import MiseAJourPWA from './components/MiseAJourPWA.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import AssistantBot from './components/AssistantBot.jsx';
-// Écran d'accueil immersif (29/11) : montré à la toute première ouverture sur « / »
-// (dégradé chaleureux, logo, slogan, message de bienvenue, pont d'Abidjan au
-// coucher du soleil, bouton « Commencer »). Composant autonome, sans appel
-// réseau : il s'affiche même quand le fil attend encore l'API.
+// Écran d'accueil immersif (29/11, revu v59) : montré à CHAQUE DÉMARRAGE À FROID
+// sur « / » — première visite, ou app rouverte après avoir été tuée dans les
+// applications récentes — mais jamais sur un simple rechargement (dégradé
+// chaleureux, logo, slogan, message de bienvenue, pont d'Abidjan au coucher du
+// soleil, bouton « Commencer »). Composant autonome, sans appel réseau : il
+// s'affiche même quand le fil attend encore l'API.
 import ScreenAccueil, { accueilDejaVu, marquerAccueilVu } from './components/ScreenAccueil.jsx';
 import { useAuth } from './hooks/useAuth.js';
 
@@ -137,16 +139,21 @@ function Structure() {
   const sansAssistant = ROUTES_SANS_ASSISTANT.some((rx) => rx.test(pathname));
 
   /**
-   * Écran d'accueil immersif : décidé UNE SEULE FOIS, au montage.
+   * Écran d'accueil immersif : décidé UNE SEULE FOIS, au montage (v59).
    *
-   *  - Il n'apparaît que si l'application s'ouvre sur « / » ET si ce téléphone ne
-   *    l'a jamais vu (`rejoinsmoi.accueilVu`, voir ScreenAccueil.jsx). Un lien
-   *    profond (/etablissement/…, /messages) n'est donc jamais retardé par un
-   *    écran de bienvenue qu'il n'a pas demandé.
+   *  - Il n'apparaît que si l'application s'ouvre sur « / » ET si CETTE SESSION ne
+   *    l'a pas encore vu (`rejoinsmoi.accueilVu` dans sessionStorage, voir
+   *    ScreenAccueil.jsx). Un lien profond (/etablissement/…, /messages) n'est
+   *    donc jamais retardé par un écran de bienvenue qu'il n'a pas demandé.
+   *  - Pourquoi une mémoire de SESSION et pas définitive : sessionStorage est
+   *    effacé quand la fenêtre de l'app est détruite. L'écran revient donc à
+   *    chaque démarrage à froid (app tuée dans les applications récentes, ou
+   *    première visite), et reste absent sur un rechargement (F5), sur une
+   *    navigation interne, et quand on revient depuis l'arrière-plan — l'app
+   *    n'ayant pas été fermée, sa session est toujours là.
    *  - Le drapeau n'est PAS conditionné à la connexion : un visiteur non connecté
-   *    reverrait sinon l'écran à chaque ouverture, ce qui contredirait « la toute
-   *    première visite » — et ferait barrage à un habitué qui consulte l'annuaire
-   *    sans compte.
+   *    ne doit pas voir l'écran deux fois dans la même session, et un habitué qui
+   *    consulte l'annuaire sans compte garde le même comportement que les autres.
    */
   const [accueilVisible, setAccueilVisible] = useState(
     () => pathname === '/' && !accueilDejaVu()

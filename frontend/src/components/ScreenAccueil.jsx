@@ -1,5 +1,6 @@
-// ScreenAccueil.jsx — écran d'accueil immersif, montré à la TOUTE PREMIÈRE
-// ouverture de l'application (voir App.jsx).
+// ScreenAccueil.jsx — écran d'accueil immersif, montré à CHAQUE DÉMARRAGE À
+// FROID de l'application : première ouverture, et toute réouverture après que
+// l'app a été tuée dans les applications récentes (voir App.jsx).
 //
 // Pourquoi un écran dédié plutôt qu'une bannière plus riche dans le fil ?
 //  - Il ne raconte rien de l'annuaire : il dit QUI nous sommes et à quoi sert
@@ -32,12 +33,22 @@
 // l'app pour une image qui ne sert qu'une fois. Si elle tarde ou manque, le
 // dégradé chaleureux de la section reste visible dessous : jamais d'écran blanc.
 //
-// Le drapeau de première visite vit dans localStorage sous la clé
-// `rejoinsmoi.accueilVu` — même famille que `rejoinsmoi.installationIgnoree`
-// (utils/pwa.js), pour que « vider la mémoire du téléphone » se lise au même
-// endroit. Un stockage indisponible (navigation privée stricte, quota plein) ne
-// doit JAMAIS bloquer l'application : au pire l'écran revient à la prochaine
-// ouverture, jamais il ne retient l'utilisateur.
+// Le drapeau de démarrage vit dans sessionStorage sous la clé
+// `rejoinsmoi.accueilVu`. Pourquoi sessionStorage et non localStorage (v59) ?
+//  - sessionStorage est attaché à l'ONGLET (à la fenêtre de l'app installée), pas
+//    au téléphone : il survit à un simple rechargement (F5), à une navigation
+//    interne et à un passage en arrière-plan, mais il est effacé dès que la
+//    fenêtre est détruite. L'écran suit donc exactement la règle voulue : un
+//    démarrage à froid le montre, un rafraîchissement ou un retour depuis les
+//    applications récentes ne le remontre pas.
+//  - Avec localStorage, l'écran ne revenait PLUS JAMAIS après la toute première
+//    visite, même des mois plus tard : ce n'était pas un écran de démarrage mais
+//    un écran d'installation.
+// Même famille de nommage que `rejoinsmoi.installationIgnoree` (utils/pwa.js),
+// pour que « vider la mémoire du téléphone » se lise au même endroit. Un stockage
+// indisponible (navigation privée stricte, quota plein) ne doit JAMAIS bloquer
+// l'application : au pire l'écran revient à l'ouverture suivante, jamais il ne
+// retient l'utilisateur.
 //
 // Accessibilité : tout le texte est du vrai texte HTML (le lecteur d'écran lit
 // le message, pas une image) ; la photo, le point GPS et le drapeau sont
@@ -50,7 +61,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Icon } from './Icons.jsx';
 
-/** Clé de mémoire locale : « l'écran d'accueil a déjà été vu sur ce téléphone ». */
+/**
+ * Clé de mémoire de session : « l'écran d'accueil a déjà été vu dans cette
+ * fenêtre de l'application ». Effacée par le navigateur à la fermeture de
+ * l'onglet / de l'app installée (voir le commentaire en tête de fichier).
+ */
 export const CLE_ACCUEIL_VU = 'rejoinsmoi.accueilVu';
 
 /** Durée du glissement de sortie. Au-delà, l'écran est démonté par App.jsx. */
@@ -91,10 +106,17 @@ function mouvementReduit() {
   }
 }
 
-/** Vrai si l'écran d'accueil a déjà été vu sur cet appareil. */
+/**
+ * Vrai si l'écran d'accueil a déjà été vu DANS CETTE SESSION (cet onglet, cette
+ * fenêtre d'app installée).
+ *
+ * `sessionStorage` et non `localStorage` : c'est ce qui distingue un rechargement
+ * (F5, la session survit → pas d'animation) d'un démarrage à froid (l'app a été
+ * tuée, la session est neuve → animation).
+ */
 export function accueilDejaVu() {
   try {
-    return window.localStorage.getItem(CLE_ACCUEIL_VU) === '1';
+    return window.sessionStorage.getItem(CLE_ACCUEIL_VU) === '1';
   } catch {
     // Stockage refusé : on préfère montrer l'écran une fois de trop plutôt que
     // de laisser croire à un bug de démarrage.
@@ -102,10 +124,13 @@ export function accueilDejaVu() {
   }
 }
 
-/** Retient que l'écran d'accueil a été vu (appelé au clic sur « Commencer »). */
+/**
+ * Retient que l'écran d'accueil a été vu pour cette session (appelé au clic sur
+ * « Commencer », ou dès que l'utilisateur quitte « / » sans cliquer).
+ */
 export function marquerAccueilVu() {
   try {
-    window.localStorage.setItem(CLE_ACCUEIL_VU, '1');
+    window.sessionStorage.setItem(CLE_ACCUEIL_VU, '1');
   } catch {
     /* Stockage plein ou refusé : l'écran se referme quand même pour cette visite. */
   }
@@ -149,7 +174,7 @@ function DrapeauCoteDIvoire() {
 }
 
 /**
- * Écran d'accueil (première visite).
+ * Écran d'accueil (démarrage à froid).
  *
  * @param {{ onTerminer?: () => void }} props
  *   onTerminer : appelé quand l'écran a fini de se replier (ou tout de suite si

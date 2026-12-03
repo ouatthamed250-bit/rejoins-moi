@@ -547,7 +547,18 @@
 //       Ces fichiers changent (CSS, JSX, index.html) : nouvelles empreintes
 //       index-*.js/css, donc nouveau nom de cache — indispensable pour qu'un
 //       téléphone déjà installé ne continue pas d'afficher les anciens numéros.
-const VERSION = 'v58';
+// v59 : l'écran d'accueil revient à chaque démarrage à froid (03/12).
+//       • Le drapeau « accueil déjà vu » passe de localStorage à sessionStorage
+//         (components/ScreenAccueil.jsx). Conséquence voulue : l'animation se
+//         montre à la première visite ET à chaque réouverture après que l'app a
+//         été tuée dans les applications récentes, mais plus sur un simple
+//         rechargement (F5), sur une navigation interne ou au retour depuis
+//         l'arrière-plan.
+//       • App.jsx et ScreenAccueil.jsx changent (commentaires et logique) :
+//         nouvelles empreintes index-*.js, donc nouveau nom de cache — sinon un
+//         téléphone déjà installé garderait l'ancien comportement (écran vu une
+//         fois pour toutes, et jamais revu) malgré le déploiement.
+const VERSION = 'v59';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

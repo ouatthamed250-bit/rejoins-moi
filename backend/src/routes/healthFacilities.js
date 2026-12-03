@@ -8,7 +8,9 @@
 //    comparative pour les actes médicaux.
 //  - Aucun compteur de visites/utilisateurs, aucun classement « populaire » :
 //    l'ordre est uniquement "de garde d'abord", puis distance croissante.
-//  - L'API renvoie strictement : nom, type, statut, distance, téléphone, adresse.
+//  - L'API renvoie strictement : nom, type, statut, distance, adresse — et JAMAIS
+//    le téléphone dans une liste. Le numéro se demande par
+//    GET /api/establishments/:id/contact (révélation limitée en débit).
 //  - La mention « statut mis à jour par l'établissement, à confirmer par téléphone
 //    en cas d'urgence » est portée dans la réponse (`avertissement`) pour que le
 //    frontend ne puisse pas l'oublier.
@@ -64,6 +66,10 @@ function typeDeFicheSante(doc) {
 /**
  * Sérialisation d'une fiche `Establishment` de catégorie `sante` au format attendu par
  * la page — identique à `HealthFacility.toListItemJSON`, sans note ni avis (§6).
+ *
+ * `telephone` est VOLONTAIREMENT absent (correctif P0 « numéros exposés ») : une
+ * réponse de liste publique ne doit pas permettre d'aspirer les numéros du
+ * quartier. Le bouton « Appeler » passe par GET /api/establishments/:id/contact.
  */
 function versItemSante(doc, { distanceKm } = {}) {
   return {
@@ -76,7 +82,6 @@ function versItemSante(doc, { distanceKm } = {}) {
     deGarde: false,
     deGardeUpdatedAt: null,
     distanceKm: distanceKm == null ? null : Math.round(distanceKm * 100) / 100,
-    telephone: doc.telephone || '',
     adresse: doc.adresse || '',
     quartier: doc.quartier || '',
     commune: doc.commune || '',
@@ -127,7 +132,7 @@ router.get(
       HealthFacility.find(filtre).limit(MAX_ITEMS),
       lireCatalogue
         ? Establishment.find(filtreCatalogue)
-            .select('nom sousCategorie telephone localisation commune quartier adresse horaires')
+            .select('nom sousCategorie localisation commune quartier adresse horaires')
             .limit(MAX_ITEMS)
         : Promise.resolve([]),
     ]);
@@ -215,7 +220,9 @@ router.post(
     });
 
     await doc.save();
-    res.status(201).json({ etablissement: doc.toListItemJSON(), codeAcces });
+    // Réponse au CRÉATEUR de la fiche : il doit recevoir son propre numéro (et le
+    // `codeAcces` qui vient avec). Les listes publiques, elles, restent sans numéro.
+    res.status(201).json({ etablissement: doc.toListItemJSON({ avecContact: true }), codeAcces });
   })
 );
 
@@ -272,7 +279,8 @@ router.patch(
     await doc.save();
 
     res.json({
-      etablissement: doc.toListItemJSON(),
+      // Réponse au gérant authentifié (JWT ou code d'accès) : son numéro y figure.
+      etablissement: doc.toListItemJSON({ avecContact: true }),
       avertissement: AVERTISSEMENT_GARDE,
     });
   })

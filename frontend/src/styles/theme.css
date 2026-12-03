@@ -146,10 +146,14 @@
   /* ── Palette principale (v2) — blanc/ivoire dominant, orange en ACCENT ──
      L'orange n'est plus jamais un aplat de fond : il vit dans les boutons, les
      badges, les icônes et le dégradé d'en-tête (--gradient-header). */
-  --color-primary: #FF7A18;          /* orange d'accent, un ton en dessous de la v1 */
-  --color-primary-light: #FF9A4D;
+  /* CORRECTIF ACCESSIBILITÉ (P0, contraste) : l'ancien #FF7A18 ne donnait que
+     2,6:1 avec un texte blanc — illisible en plein soleil (WCAG AA exige 4,5:1).
+     Ce terracotta donne 5,2:1 avec le blanc, tout en restant dans la même famille
+     d'orange. Toute la palette d'accent suit (dégradé, ombres, survols). */
+  --color-primary: #C2410C;          /* orange d'accent — contraste 5,2:1 sur blanc */
+  --color-primary-light: #EA580C;    /* survols, barre de défilement */
   --color-primary-pale: #FFF0DF;     /* fond orangé très pâle (badges, survols) */
-  --color-primary-dark: #F9680B;
+  --color-primary-dark: #9A3412;     /* texte orange sur fond clair, actifs */
   --color-secondary: #FFFFFF;
 
   /* Palette secondaire — Pharmacies & Cliniques (§6)
@@ -189,7 +193,7 @@
      fait ressortir les cartes blanches sur le fond ivoire. */
   --shadow-card: 0 10px 35px rgba(20, 30, 40, 0.055), 0 2px 8px rgba(20, 30, 40, 0.035);
   --shadow-card-health: 0 4px 14px rgba(46, 174, 92, 0.12);   /* inchangée (santé) */
-  --shadow-fab: 0 8px 20px rgba(249, 104, 11, 0.35);
+  --shadow-fab: 0 8px 20px rgba(154, 52, 18, 0.35);
 
   /* ── En-tête (TopBar, bannière d'accueil, en-tête de section) ──
      Dégradé orange DOUX en très haut, atténué aux deux tiers, totalement fondu
@@ -214,10 +218,13 @@
   );
 
   /* ── Boutons principaux : dégradé « premium » + ombre douce ──
-     (remplace le fond plat `bg-primary` de la v1) */
-  --gradient-button: linear-gradient(135deg, #FF8A2A 0%, #FF7412 55%, #F9680B 100%);
-  --shadow-button: 0 8px 20px rgba(255, 122, 24, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  --shadow-button-active: 0 4px 10px rgba(255, 122, 24, 0.16);
+     (remplace le fond plat `bg-primary` de la v1)
+     CORRECTIF CONTRASTE (P0) : le dégradé clair d'origine (#FF8A2A → #F9680B) ne
+     tenait que 2,3 à 2,6:1 avec le texte blanc. Ce dégradé terracotta tient entre
+     5,2 et 7,2:1 partout, y compris sur la partie la plus claire du bouton. */
+  --gradient-button: linear-gradient(135deg, #C2410C 0%, #B23A0B 55%, #9A3412 100%);
+  --shadow-button: 0 8px 20px rgba(194, 65, 12, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --shadow-button-active: 0 4px 10px rgba(194, 65, 12, 0.16);
 
   /* Espace réservé sous le contenu pour les éléments FIXES du bas d'écran.
      Depuis le 16/11, la bannière d'installation PWA vit DANS LE FLUX de la page
@@ -718,7 +725,7 @@ html[data-fond='blanc'] body {
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  background: var(--color-primary, #ff7a18);
+  background: var(--color-primary, #c2410c);
   color: #ffffff;
   box-shadow:
     0 8px 20px rgba(249, 104, 11, 0.45),

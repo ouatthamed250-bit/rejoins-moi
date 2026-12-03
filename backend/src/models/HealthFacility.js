@@ -67,8 +67,21 @@ const healthFacilitySchema = new mongoose.Schema(
 
 healthFacilitySchema.index({ nom: 'text', commune: 'text', quartier: 'text', adresse: 'text' });
 
-/** Sérialisation volontairement minimale : nom, type, statut, distance, téléphone, localisation. */
-healthFacilitySchema.methods.toListItemJSON = function toListItemJSON({ distanceKm } = {}) {
+/**
+ * Sérialisation volontairement minimale : nom, type, statut, distance, localisation.
+ *
+ * ⚠️ Le TÉLÉPHONE n'est plus publié par défaut (correctif P0 « numéros exposés »).
+ * Une liste publique de pharmacies ne doit pas permettre d'aspirer tous les
+ * numéros d'un quartier en une requête. Les deux chemins légitimes sont :
+ *   • `avecContact: true` — réponse au PROPRIÉTAIRE de la fiche (création, mise à
+ *     jour du statut de garde) ;
+ *   • GET /api/establishments/:id/contact — révélation à la demande, limitée en
+ *     débit et journalisée (le numéro n'est alors pas affiché dans la liste).
+ */
+healthFacilitySchema.methods.toListItemJSON = function toListItemJSON({
+  distanceKm,
+  avecContact = false,
+} = {}) {
   return {
     id: this._id,
     nom: this.nom,
@@ -76,7 +89,7 @@ healthFacilitySchema.methods.toListItemJSON = function toListItemJSON({ distance
     deGarde: this.deGarde,
     deGardeUpdatedAt: this.deGardeUpdatedAt,
     distanceKm: distanceKm == null ? null : Math.round(distanceKm * 100) / 100,
-    telephone: this.telephone,
+    telephone: avecContact ? this.telephone : undefined,
     adresse: this.adresse,
     quartier: this.quartier,
     commune: this.commune,

@@ -2347,7 +2347,9 @@ router.get(
     res.json({
       total,
       items: fiches.map((fiche) => ({
-        ...fiche.toCardJSON({ base }),
+        // Back-office : l'administrateur doit pouvoir rappeler le commerçant pour
+        // vérifier une fiche, il reçoit donc les numéros (`avecContact`).
+        ...fiche.toCardJSON({ base, avecContact: true }),
         codeAgent: fiche.codeAgent || '',
         motifsVerification: fiche.motifsVerification || [],
         createdAt: fiche.createdAt,

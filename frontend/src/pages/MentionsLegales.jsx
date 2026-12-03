@@ -99,9 +99,10 @@ export default function MentionsLegales() {
         </p>
         <p>
           Le numéro de téléphone d’un artisan ou d’un chercheur de boulot n’est{' '}
-          <span className="font-semibold text-ink">jamais</span> affiché dans les listes : il n’est
-          révélé qu’après votre demande de contact, et cette révélation est enregistrée côté
-          serveur.
+          <span className="font-semibold text-ink">jamais</span> affiché dans les listes ni
+          transmis avec la fiche : il n’apparaît qu’après un clic explicite sur « Afficher le
+          numéro ». Cette demande est limitée (30 par heure et par appareil) et enregistrée côté
+          serveur, avec le numéro masqué dans les journaux.
         </p>
       </Bloc>
 

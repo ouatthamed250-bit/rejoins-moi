@@ -160,6 +160,15 @@ export default function EstablishmentProfile() {
   const [enregistrementInfos, setEnregistrementInfos] = useState(false);
   const [erreurInfos, setErreurInfos] = useState('');
 
+  // ── Révélation du numéro (correctif P0 « numéros exposés ») ──
+  // Le numéro n'est plus dans la fiche publique : il n'arrive qu'après un clic
+  // explicite sur « Afficher le numéro » (GET /api/establishments/:id/contact,
+  // 30 demandes/heure par IP). `contactRevele` vaut null tant que rien n'a été
+  // demandé ; le gérant, lui, reçoit ses propres numéros directement.
+  const [contactRevele, setContactRevele] = useState(null);
+  const [contactEnCours, setContactEnCours] = useState(false);
+  const [erreurContact, setErreurContact] = useState('');
+
   // ── Localisation de l'établissement (calibrage GPS du 16/11) ──
   // Une fiche publiée avec un point approximatif envoie les clients au mauvais
   // endroit. Le gérant peut donc re-mesurer sur place : 10 s de GPS, la meilleure
@@ -360,8 +369,6 @@ export default function EstablishmentProfile() {
             ? {
                 ...prec,
                 compteurUtilisateurs: Number(r.compteurUtilisateurs),
-                // Le libellé reste dynamique, comme le renvoie l'API (§5).
-                telephone: r.telephone || prec.telephone,
               }
             : prec
         );
@@ -372,6 +379,32 @@ export default function EstablishmentProfile() {
 
     const url = urlItineraire(etablissement.localisation?.lat, etablissement.localisation?.lng);
     window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  /**
+   * « Afficher le numéro » — révélation À LA DEMANDE (correctif P0).
+   *
+   * Une liste ou une fiche publique ne transporte plus de numéro : celui-ci est
+   * demandé ici, une seule fois (la réponse est gardée pour la visite en cours),
+   * et le serveur limite à 30 demandes par heure et par IP. Un échec n'est jamais
+   * silencieux : on explique pourquoi (plafond atteint, fiche sans numéro…).
+   */
+  async function revelerContact() {
+    if (!etablissement || contactEnCours) return;
+    setErreurContact('');
+    setContactEnCours(true);
+    try {
+      const r = await api.get(`/establishments/${etablissement.id}/contact`, { auth: false });
+      const telephone = String(r?.telephone || '').trim();
+      if (!telephone) throw new Error('Aucun numéro publié pour cette fiche.');
+      setContactRevele({ telephone, whatsapp: String(r?.whatsapp || telephone).trim() });
+    } catch (err) {
+      setErreurContact(
+        err?.message || 'Le numéro est momentanément indisponible. Réessayez dans un instant.'
+      );
+    } finally {
+      setContactEnCours(false);
+    }
   }
 
   /**
@@ -888,7 +921,17 @@ export default function EstablishmentProfile() {
 
   const tags = etablissement.tags || [];
   const libelleCategorie = libelleFamille(etablissement.categorie);
-  const whatsapp = etablissement.whatsapp || etablissement.telephone;
+  // Numéros réellement affichables : ceux du gérant (sa propre fiche), ceux de la
+  // démonstration hors ligne, ou ceux que l'utilisateur vient de révéler. Une fiche
+  // publique non révélée n'en contient plus aucun (correctif P0).
+  const telephoneAffiche =
+    contactRevele?.telephone ||
+    ((estProprietaire || horsLigne) && etablissement.telephone) ||
+    '';
+  const whatsapp =
+    contactRevele?.whatsapp ||
+    ((estProprietaire || horsLigne) && (etablissement.whatsapp || etablissement.telephone)) ||
+    '';
 
   return (
     /* Écran PLEIN (pas de bottom nav) mais avec une barre « Aller chez … » FIXE au
@@ -1280,9 +1323,14 @@ export default function EstablishmentProfile() {
             WhatsApp n'est plus le chemin par défaut : la discussion se fait dans
             l'application, y compris pour un gérant qui n'a jamais publié de numéro.
             Le lien WhatsApp reste en secours (le commerce l'a peut-être renseigné),
-            mais il n'occupe plus la place principale. */}
+            mais il n'occupe plus la place principale.
+
+            NUMÉROS MASQUÉS (correctif P0) : la fiche publique ne contient plus le
+            téléphone. Il apparaît après un clic explicite sur « Afficher le
+            numéro » — geste visible, limité à 30 demandes/heure par IP et
+            journalisé côté serveur (numéro masqué dans les logs). */}
         <section className="mt-4">
-          <div className={`grid gap-2 ${etablissement.telephone ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <div className={`grid gap-2 ${telephoneAffiche ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {!estProprietaire && (
               <button
                 type="button"
@@ -1293,13 +1341,35 @@ export default function EstablishmentProfile() {
                 Message
               </button>
             )}
-            {etablissement.telephone ? (
-              <a className="btn-ghost text-sm" href={`tel:${etablissement.telephone}`}>
+            {telephoneAffiche ? (
+              <a className="btn-ghost text-sm" href={`tel:${telephoneAffiche}`}>
                 <Icon name="phone" size={17} />
                 Appeler
               </a>
             ) : null}
           </div>
+
+          {telephoneAffiche ? (
+            <p className="mt-2 text-center text-xs text-ink-muted">
+              Téléphone :{' '}
+              <span className="font-semibold text-ink">{formatTelephone(telephoneAffiche)}</span>
+            </p>
+          ) : (
+            <button
+              type="button"
+              className="btn-ghost mt-2 w-full text-sm"
+              onClick={revelerContact}
+              disabled={contactEnCours || horsLigne}
+              aria-busy={contactEnCours || undefined}
+            >
+              <Icon name="lock" size={17} />
+              {contactEnCours ? 'Révélation…' : 'Afficher le numéro'}
+            </button>
+          )}
+
+          {erreurContact && (
+            <p className="mt-1.5 text-[11px] font-semibold text-danger">{erreurContact}</p>
+          )}
 
           {whatsapp ? (
             <a
@@ -1319,7 +1389,8 @@ export default function EstablishmentProfile() {
             <Icon name="lock" size={13} className="mt-0.5 shrink-0" />
             <span>
               Le message arrive directement dans l’application du gérant : votre numéro n’est pas
-              communiqué.
+              communiqué. Le numéro du commerce, lui, n’apparaît qu’après votre demande — elle est
+              limitée et enregistrée côté serveur.
             </span>
           </p>
         </section>

@@ -470,7 +470,7 @@ router.post(
 
     res.status(201).json({
       message: 'Fiche créée avec succès. Le gérant peut se connecter.',
-      fiche: fiche.toCardJSON({ base: basePublique(req) }),
+      fiche: fiche.toCardJSON({ base: basePublique(req), avecContact: true }),
       gerant: { id: compteGerant._id, nom: nomGerant, telephone: telephoneGerant },
       agent: { code: req.agent.code, nom: req.agent.nom },
       categorieLibelle: libelleFamille(categorieSlug),

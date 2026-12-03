@@ -7,22 +7,27 @@
 // la mise en avant comparative des actes médicaux. Ne pas « enrichir » cette ligne
 // sans validation juridique explicite (voir §6 et §7 du cahier des charges).
 
-import { Icon } from './Icons.jsx';
+import { useState } from 'react';
+
+import { Icon, IconLoader } from './Icons.jsx';
 import { formatDistanceKm } from '../utils/distance.js';
-import { formatTelephone } from '../utils/format.js';
 
 /**
  * @param {{ nom?: string, type?: 'pharmacie'|'clinique', deGarde?: boolean,
- *   distanceKm?: number|null, telephone?: string, adresse?: string, commune?: string,
- *   quartier?: string, horaires?: string, onAppeler?: () => void, onItineraire?: () => void,
- *   etablissement?: object }} props
+ *   distanceKm?: number|null, adresse?: string, commune?: string,
+ *   quartier?: string, horaires?: string, onAppeler?: () => void|Promise<void>,
+ *   onItineraire?: () => void, etablissement?: object }} props
+ *
+ * ⚠️ Aucun numéro de téléphone en prop ni à l'écran (correctif P0 « numéros
+ * exposés ») : la liste est publique. « Appeler » demande le numéro à
+ * l'API au clic (GET /api/establishments/:id/contact, 30/heure par IP) puis
+ * ouvre le composeur — le numéro n'est jamais affiché ni aspiré en masse.
  */
 export default function HealthListItem({
   nom = '',
   type = 'pharmacie',
   deGarde = false,
   distanceKm = null,
-  telephone = '',
   adresse = '',
   commune = '',
   quartier = '',
@@ -31,12 +36,12 @@ export default function HealthListItem({
   onItineraire,
   etablissement,
 }) {
+  const [appelEnCours, setAppelEnCours] = useState(false);
   const s = {
     nom: etablissement?.nom ?? nom,
     type: etablissement?.type ?? type,
     deGarde: Boolean(etablissement?.deGarde ?? deGarde),
     distanceKm: etablissement?.distanceKm ?? distanceKm,
-    telephone: etablissement?.telephone ?? telephone,
     adresse: etablissement?.adresse ?? adresse,
     commune: etablissement?.commune ?? commune,
     quartier: etablissement?.quartier ?? quartier,
@@ -47,6 +52,17 @@ export default function HealthListItem({
   const icone = estPharmacie ? 'pharmacy' : 'hospital';
   const libelleType = estPharmacie ? 'Pharmacie' : 'Clinique';
   const lieu = [s.quartier, s.commune].filter(Boolean).join(', ') || s.adresse;
+
+  /** Le numéro est demandé AU CLIC (jamais transporté par la liste). */
+  async function demanderAppel() {
+    if (!onAppeler || appelEnCours) return;
+    setAppelEnCours(true);
+    try {
+      await onAppeler();
+    } finally {
+      setAppelEnCours(false);
+    }
+  }
 
   return (
     <article className="carte-health flex items-stretch gap-3 border-l-4 border-l-health p-3 animate-fade-up">
@@ -93,27 +109,29 @@ export default function HealthListItem({
           </p>
         )}
 
-        {/* Actions : Appeler / Itinéraire (les seules actions autorisées ici) */}
+        {/* Actions : Appeler / Itinéraire (les seules actions autorisées ici).
+            « Appeler » n'est plus un lien `tel:` : le numéro n'est pas dans la
+            liste, il est demandé au clic puis le composeur s'ouvre. */}
         <div className="mt-2 flex gap-2">
-          <a
-            href={s.telephone ? `tel:${String(s.telephone).replace(/\s/g, '')}` : undefined}
-            onClick={onAppeler}
-            className={`btn-health flex-1 py-2 text-xs ${s.telephone ? '' : 'pointer-events-none opacity-50'}`}
+          <button
+            type="button"
+            onClick={demanderAppel}
+            disabled={!onAppeler || appelEnCours}
+            aria-busy={appelEnCours || undefined}
+            className={`btn-health flex-1 py-2 text-xs ${!onAppeler ? 'pointer-events-none opacity-50' : ''}`}
           >
-            <Icon name="phone" size={15} />
-            Appeler
-          </a>
+            {appelEnCours ? (
+              <IconLoader size={15} className="animate-spin" />
+            ) : (
+              <Icon name="phone" size={15} />
+            )}
+            {appelEnCours ? 'Appel…' : 'Appeler'}
+          </button>
           <button type="button" className="btn-health-ghost flex-1 py-2 text-xs" onClick={onItineraire}>
             <Icon name="route" size={15} />
             Itinéraire
           </button>
         </div>
-
-        {s.telephone && (
-          <p className="mt-1 text-[11px] text-ink-muted">
-            Téléphone : <span className="font-semibold">{formatTelephone(s.telephone)}</span>
-          </p>
-        )}
       </div>
     </article>
   );

@@ -380,10 +380,22 @@ establishmentSchema.methods.recalculerNote = function recalculerNote() {
  * `photoDevantureUrl || photoDevanture` : le comportement ne change pas, mais une
  * liste ne peut plus peser plusieurs mégaoctets.
  *
- * @param {{distanceKm?: number, base?: string}} options `base` = origine publique
- *   de l'API (« https://hote »), nécessaire pour construire une URL absolue.
+ * @param {{distanceKm?: number, base?: string, avecContact?: boolean}} options
+ *   `base` = origine publique de l'API (« https://hote »), nécessaire pour
+ *   construire une URL absolue ;
+ *   `avecContact` = publie `telephone` et `whatsapp`. DÉSACTIVÉ PAR DÉFAUT
+ *   (correctif P0 « numéros exposés ») : une LISTE publique ne doit jamais
+ *   transporter les numéros, sinon n'importe quel visiteur peut aspirer tout
+ *   l'annuaire en une requête. Les seuls appelants qui passent `true` sont ceux
+ *   qui parlent au PROPRIÉTAIRE de la fiche (création, modification, lecture par
+ *   son gérant) ou au back-office. Le public passe par
+ *   GET /api/establishments/:id/contact (révélation à la demande, limitée en débit).
  */
-establishmentSchema.methods.toCardJSON = function toCardJSON({ distanceKm, base = '' } = {}) {
+establishmentSchema.methods.toCardJSON = function toCardJSON({
+  distanceKm,
+  base = '',
+  avecContact = false,
+} = {}) {
   const devanture = photoLegere(this.photoDevanture, base, this._id, 'devanture');
   const vendeur = photoLegere(this.photoVendeur, base, this._id, 'vendeur');
   return {
@@ -422,8 +434,8 @@ establishmentSchema.methods.toCardJSON = function toCardJSON({ distanceKm, base 
       actif: Boolean(this.fermetureTemporaire?.actif),
       raison: this.fermetureTemporaire?.raison || '',
     },
-    telephone: this.telephone,
-    whatsapp: this.whatsapp,
+    telephone: avecContact ? this.telephone : undefined,
+    whatsapp: avecContact ? this.whatsapp : undefined,
     texteBoutonAction: this.texteBoutonAction || `Aller chez ${this.nom}`,
     noteMoyenne: this.noteMoyenne,
     nombreAvis: this.nombreAvis,

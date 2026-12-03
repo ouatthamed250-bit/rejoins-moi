@@ -16,7 +16,7 @@ import { Icon } from './Icons.jsx';
 import PhotoSecours from './PhotoSecours.jsx';
 import StarRating from './StarRating.jsx';
 import TagBadge from './TagBadge.jsx';
-import { formatCompteur, formatTelephone } from '../utils/format.js';
+import { formatCompteur } from '../utils/format.js';
 import { distanceDepuis, formatDistanceKm } from '../utils/distance.js';
 import { partagerWhatsApp, textePartageFiche, urlPartageFiche } from '../utils/partage.js';
 // Libellé de famille : une seule source (config/categories.js) — la table locale
@@ -54,8 +54,11 @@ export function CompteursSepares({ visites = 0, utilisateurs = 0, taille = 'md' 
  *   categorie?: string, note?: number, nbAvis?: number, tags?: string[], distanceKm?: number,
  *   nbVisites?: number, nbUtilisateurs?: number, texteBoutonAction?: string,
  *   verifie?: boolean, position?: {lat:number,lng:number}, onTagClick?: (tag:string)=>void,
- *   onAction?: (etablissement: object) => void, telephone?: string,
+ *   onAction?: (etablissement: object) => void,
  *   illustrationSecours?: boolean }} props
+ *   ⚠️ AUCUN numéro de téléphone ici (correctif P0 « numéros exposés ») : une carte
+ *     de liste est publique, elle ne transporte ni n'affiche de contact. Le numéro
+ *     se demande depuis la fiche (GET /api/establishments/:id/contact).
  *   illustrationSecours : true → la fiche SANS photo reçoit le dessin « crayon » de
  *     sa catégorie (voir PhotoSecours.jsx). Optionnel et désactivé par défaut :
  *     l'appelant qui l'active est l'accueil (Feed.jsx) ; les résultats de recherche
@@ -78,7 +81,6 @@ export default function EstablishmentCard({
   position = null,
   onTagClick,
   onAction,
-  telephone = '',
   illustrationSecours = false,
 }) {
   const navigate = useNavigate();
@@ -101,7 +103,6 @@ export default function EstablishmentCard({
     compteurUtilisateurs: Number(etablissement?.compteurUtilisateurs ?? nbUtilisateurs) || 0,
     texteBoutonAction: etablissement?.texteBoutonAction || texteBoutonAction || `Aller chez ${nom}`,
     verifie: Boolean(etablissement?.verifie ?? verifie),
-    telephone: etablissement?.telephone ?? telephone,
     localisation: etablissement?.localisation,
   };
 
@@ -299,12 +300,6 @@ export default function EstablishmentCard({
           <Icon name="route" size={18} />
           {e.texteBoutonAction}
         </button>
-
-        {e.telephone && (
-          <p className="mt-2 text-center text-[11px] text-ink-muted">
-            Contact direct : <span className="font-semibold">{formatTelephone(e.telephone)}</span>
-          </p>
-        )}
       </div>
     </article>
   );

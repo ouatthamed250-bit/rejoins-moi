@@ -31,8 +31,13 @@
 /** API publique du backend (Render). Peut être changée par `env.API_BASE_URL`. */
 export const API_ETABLISSEMENTS = 'https://rejoins-moi-api.onrender.com';
 
-/** Domaine publié sur Cloudflare Pages (vignette de repli, JSON-LD). */
-export const SITE_PUBLIC = 'https://rejoins-moi.pages.dev';
+/**
+ * Base publique du site (vignette de repli, JSON-LD, og:url).
+ * Le site est publié sur GitHub Pages, dans le sous-dossier /rejoins-moi/ :
+ * l'ancienne valeur « rejoins-moi.pages.dev » désignait un domaine qui n'existe
+ * pas, donc chaque lien partagé annonçait une image introuvable.
+ */
+export const SITE_PUBLIC = 'https://ouatthamed250-bit.github.io/rejoins-moi';
 
 /** Vignette de repli : l'icône de l'application, en URL absolue (WhatsApp l'exige). */
 export const IMAGE_DEFAUT = `${SITE_PUBLIC}/icons/icon-512.png`;

@@ -535,7 +535,19 @@
 //         20 minutes : une page laissée ouverte apprend ainsi le déploiement.
 //       • RegisterEstablishment.jsx, MiseAJourPWA.jsx et sw.js changent :
 //         nouvelles empreintes index-*.js, donc nouveau nom de cache.
-const VERSION = 'v57';
+// v58 : correctifs P0 de l'audit de sécurité (03/12).
+//       • Numéros de téléphone retirés des listes publiques : plus aucun numéro
+//         dans le JSON des listes ni sur les cartes ; révélation à la demande sur
+//         la fiche (GET /api/establishments/:id/contact, 30/heure par IP).
+//       • Contraste WCAG : l'orange d'accent passe de #FF7A18 à #C2410C (5,2:1
+//         avec le texte blanc, contre 2,6:1 auparavant) — boutons, badges et
+//         dégradé du bouton principal.
+//       • SEO : sitemap.xml, robots.txt et balises Open Graph pointent vers le
+//         domaine réellement publié (ouatthamed250-bit.github.io/rejoins-moi/).
+//       Ces fichiers changent (CSS, JSX, index.html) : nouvelles empreintes
+//       index-*.js/css, donc nouveau nom de cache — indispensable pour qu'un
+//       téléphone déjà installé ne continue pas d'afficher les anciens numéros.
+const VERSION = 'v58';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];

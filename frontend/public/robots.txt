@@ -11,4 +11,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://rejoins-moi.pages.dev/sitemap.xml
+Sitemap: https://ouatthamed250-bit.github.io/rejoins-moi/sitemap.xml

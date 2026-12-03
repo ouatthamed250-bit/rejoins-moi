@@ -203,5 +203,75 @@ export function limiteurAuth({
   };
 }
 
-export default { limiteurAuth, ipFiable };
+/**
+ * ── RÉVÉLATION D'UN NUMÉRO DE CONTACT (correctif P0) ────────────────────────
+ *
+ * Le numéro d'un établissement n'est plus publié dans les listes : il faut
+ * appeler GET /api/establishments/:id/contact. Cette route étant PUBLIQUE, elle
+ * doit être freinée, sinon elle ne fait que déplacer le problème (un script
+ * pourrait demander les numéros un par un aussi vite qu'en une liste).
+ *
+ * Plafond : `max` révélations par IP et par fenêtre — 30 par heure par défaut,
+ * soit de quoi consulter largement un quartier, mais pas d'aspirer un annuaire.
+ * Compteur SÉPARÉ de celui de l'authentification (`compteursContact`) : partager
+ * la même table ferait qu'une fenêtre de 60 s élaguerait les entrées d'une
+ * fenêtre d'une heure, et le plafond horaire ne serait plus respecté.
+ *
+ * Réglage : CONTACT_RATE_MAX (défaut 30) et CONTACT_RATE_WINDOW_MS (défaut 1 h).
+ */
+const CONTACT_MAX_DEFAUT = Number(process.env.CONTACT_RATE_MAX) || 30;
+const CONTACT_FENETRE_DEFAUT_MS = Number(process.env.CONTACT_RATE_WINDOW_MS) || 60 * 60 * 1000;
+
+/** ip -> horodatages (ms) des révélations encore dans la fenêtre. */
+const compteursContact = new Map();
+
+/**
+ * @param {{ max?: number, fenetreMs?: number }} [options]
+ * @returns {import('express').RequestHandler}
+ */
+export function limiteurContact({
+  max = CONTACT_MAX_DEFAUT,
+  fenetreMs = CONTACT_FENETRE_DEFAUT_MS,
+} = {}) {
+  return function limiteur(req, res, next) {
+    const maintenant = Date.now();
+    const ip = ipFiable(req);
+    const historique = (compteursContact.get(ip) || []).filter((t) => maintenant - t < fenetreMs);
+
+    if (historique.length >= max) {
+      const liberateur = historique[historique.length - max] ?? historique[0] ?? maintenant;
+      const secondes = Math.max(1, Math.ceil((fenetreMs - (maintenant - liberateur)) / 1000));
+      void envoyerAlerte(
+        [
+          'Plafond de révélations de contact atteint.',
+          `Route : ${req.method} ${String(req.originalUrl || '').split('?')[0]}`,
+          `IP : ${ip}`,
+          `Plafond : ${max} révélations/heure`,
+        ].join('\n'),
+        { cle: `contact:${ip}` }
+      );
+      res.set('Retry-After', String(secondes));
+      return res.status(429).json({
+        error: `Trop de demandes de contact. Patientez ${Math.ceil(secondes / 60)} minute(s) avant de réessayer.`,
+        retryAfterSeconds: secondes,
+      });
+    }
+
+    historique.push(maintenant);
+    compteursContact.set(ip, historique);
+
+    // Garde-fou mémoire : on élague les IP dont la fenêtre est entièrement écoulée.
+    if (compteursContact.size > ENTREES_MAX) {
+      for (const [cle, temps] of compteursContact) {
+        const recent = temps.filter((t) => maintenant - t < fenetreMs);
+        if (recent.length) compteursContact.set(cle, recent);
+        else compteursContact.delete(cle);
+      }
+    }
+
+    return next();
+  };
+}
+
+export default { limiteurAuth, limiteurContact, ipFiable };
 

@@ -18,7 +18,7 @@
 //
 // Usage :
 //   node scripts/generer-sitemap.mjs
-//   SITE_PUBLIC=https://rejoins-moi.pages.dev node scripts/generer-sitemap.mjs
+//   SITE_PUBLIC=https://ouatthamed250-bit.github.io/rejoins-moi node scripts/generer-sitemap.mjs
 //
 // Aucune dépendance : `fetch` natif de Node 18+.
 
@@ -26,7 +26,12 @@ import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const API = String(process.env.REJOINS_MOI_API || 'https://rejoins-moi-api.onrender.com').replace(/\/+$/, '');
-const SITE = String(process.env.SITE_PUBLIC || 'https://rejoins-moi.pages.dev').replace(/\/+$/, '');
+// Domaine réellement publié (GitHub Pages, sous-dossier /rejoins-moi/). Le sitemap,
+// robots.txt et les balises Open Graph doivent pointer ICI : une URL
+// « *.pages.dev » inexistante faisait déclarer à Google un domaine mort.
+const SITE = String(
+  process.env.SITE_PUBLIC || 'https://ouatthamed250-bit.github.io/rejoins-moi'
+).replace(/\/+$/, '');
 
 /** Borne DURE de l'API : au-delà, la valeur est ramenée à 60. */
 const LIMITE_PAGE = 60;

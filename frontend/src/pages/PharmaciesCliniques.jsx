@@ -66,6 +66,10 @@ export default function PharmaciesCliniques() {
   const [chargement, setChargement] = useState(true);
   const [horsLigne, setHorsLigne] = useState(false);
   const [avertissement, setAvertissement] = useState(AVERTISSEMENT_GARDE);
+  // Numéros déjà révélés dans cette visite (id -> numéro). Rien n'est persisté :
+  // fermer la page efface tout, et aucune liste ne contient de numéro.
+  const [contacts, setContacts] = useState({});
+  const [erreurAppel, setErreurAppel] = useState('');
 
   // Les filtres partent AU SERVEUR : c'est lui qui voit les 2 277 fiches, pas la page.
   // Filtrer ici sur les 60 lignes reçues ferait croire, par exemple, qu'il n'y a aucune
@@ -121,11 +125,32 @@ export default function PharmaciesCliniques() {
   // situation où l'on annonce que la liste arrive bientôt.
   const sansFiltre = type === 'tous' && !deGardeSeulement;
 
-  function appeler(s) {
-    if (!s.telephone) return;
-    window.location.href = `tel:${String(s.telephone).replace(/\s/g, '')}`;
-  }
+  /**
+   * « Appeler » : le numéro n'est PAS dans la liste publique (correctif P0).
+   * On le demande au clic, une fois, puis on garde la réponse en mémoire pour la
+   * durée de la visite — inutile de consommer deux fois le plafond de 30/heure.
+   */
+  async function appeler(s) {
+    setErreurAppel('');
+    let telephone = contacts[s.id];
 
+    if (!telephone) {
+      try {
+        const reponse = await api.get(`/establishments/${s.id}/contact`, { auth: false });
+        telephone = String(reponse?.telephone || '').replace(/\s/g, '');
+        if (!telephone) throw new Error('Numéro non publié pour cette fiche.');
+        setContacts((prec) => ({ ...prec, [s.id]: telephone }));
+      } catch (err) {
+        setErreurAppel(
+          err?.message ||
+            'Le numéro est momentanément indisponible. Réessayez dans un instant.'
+        );
+        return;
+      }
+    }
+
+    window.location.href = `tel:${telephone}`;
+  }
   function itineraire(s) {
     const loc = s.localisation;
     if (!loc) return;
@@ -281,6 +306,12 @@ export default function PharmaciesCliniques() {
       )}
 
       <PromptLocalisation position={position} className="mb-3" />
+
+      {erreurAppel && (
+        <InfoBanner variante="alerte" titre="Numéro indisponible" className="mb-3">
+          {erreurAppel}
+        </InfoBanner>
+      )}
 
       {position.depuisCache && position.position && !chargement && (
         <InfoBanner variante="info" className="mb-3">

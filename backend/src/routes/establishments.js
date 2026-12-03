@@ -19,10 +19,17 @@ import express from 'express';
 import crypto from 'node:crypto';
 import Establishment from '../models/Establishment.js';
 import Agent from '../models/Agent.js';
+// Une fiche de santé (pharmacie, clinique) vit dans sa PROPRE collection : la
+// révélation de contact ci-dessous doit savoir répondre pour les deux, sans quoi
+// le bouton « Appeler » des pharmacies resterait sans effet.
+import HealthFacility from '../models/HealthFacility.js';
 import { protect, optionalAuth } from '../middleware/auth.js';
 import { requireDb } from '../config/db.js';
 import { asyncHandler, ApiError } from '../middleware/errorHandler.js';
-import { limiteurAuth } from '../middleware/rateLimit.js';
+import { limiteurAuth, limiteurContact, ipFiable } from '../middleware/rateLimit.js';
+// Numéro masqué dans les journaux : on trace la révélation sans écrire le numéro
+// complet dans les logs (un journal n'est pas un endroit sûr pour un annuaire).
+import { masquerNumero } from '../services/alertes.js';
 // Assainissement des textes libres (correctif XSS stocké du 27/11).
 import { assainirChamps } from '../middleware/sanitize.js';
 import {
@@ -1061,7 +1068,7 @@ router.post(
     }
 
     res.status(201).json({
-      etablissement: doc.toCardJSON({ base: basePublique(req) }),
+      etablissement: doc.toCardJSON({ base: basePublique(req), avecContact: true }),
       propositionCategorie,
     });
   })
@@ -1247,19 +1254,20 @@ router.post(
       req,
       type: 'action',
       champ: 'compteurUtilisateurs',
-      select: 'compteurVisites compteurUtilisateurs nom texteBoutonAction telephone localisation',
+      // Pas de `telephone` : cette route est PUBLIQUE, elle ne doit pas devenir un
+      // contournement de GET /:id/contact (correctif P0 « numéros exposés »).
+      select: 'compteurVisites compteurUtilisateurs nom texteBoutonAction localisation',
     });
 
     if (resultat.introuvable) throw new ApiError(404, 'Établissement introuvable.');
     if (resultat.dejaCompte) {
       const doc = await Establishment.findById(req.params.id).select(
-        'compteurVisites compteurUtilisateurs texteBoutonAction telephone'
+        'compteurVisites compteurUtilisateurs texteBoutonAction'
       );
       return res.json({
         compteurVisites: doc?.compteurVisites ?? 0,
         compteurUtilisateurs: doc?.compteurUtilisateurs ?? 0,
         texteBoutonAction: doc?.texteBoutonAction || '',
-        telephone: doc?.telephone || '',
         dejaCompte: true,
       });
     }
@@ -1278,7 +1286,6 @@ router.post(
       compteurVisites: doc.compteurVisites,
       compteurUtilisateurs: doc.compteurUtilisateurs,
       texteBoutonAction: doc.texteBoutonAction,
-      telephone: doc.telephone,
       dejaCompte: false,
     });
   })
@@ -1312,10 +1319,71 @@ router.get(
       req.user && (req.user.visites || []).some((v) => String(v) === String(doc._id))
     );
 
+    // CONTACT : uniquement pour le gérant de CETTE fiche (le panneau « Modifier la
+    // fiche » doit retrouver ses propres numéros). Le public passe par
+    // GET /:id/contact, limité en débit — voir toCardJSON (`avecContact`).
+    const estProprietaire = Boolean(
+      req.user && doc.createdByUserId && String(doc.createdByUserId) === String(req.user._id)
+    );
+
     res.json({
-      etablissement: doc.toCardJSON({ distanceKm, base: basePublique(req) }),
+      etablissement: doc.toCardJSON({ distanceKm, base: basePublique(req), avecContact: estProprietaire }),
       avis: (doc.avis || []).slice().reverse().slice(0, 50),
       estVisite,
+    });
+  })
+)
+
+/**
+ * GET /api/establishments/:id/contact — révèle le numéro d'une fiche, à la demande.
+ *
+ * POURQUOI CETTE ROUTE (correctif P0 « numéros exposés ») : les listes publiques
+ * ne transportent plus aucun numéro. Sans cette route, les boutons « Appeler »
+ * et « Écrire sur WhatsApp » disparaîtraient purement et simplement. Le numéro
+ * est donc servi UNIQUEMENT quand l'utilisateur le demande, et chaque demande
+ * est freinée (30 par heure et par IP, middleware/rateLimit.js) puis journalisée
+ * avec un numéro MASQUÉ — jamais en clair.
+ *
+ * Réponse : { id, type, telephone, whatsapp, acces: { gratuit, payantActif } }
+ *  - `type` : « etablissement » ou le type de la fiche de santé (pharmacie, clinique) ;
+ *  - `acces.payantActif` : false aujourd'hui (6 premiers mois gratuits). Le jour où
+ *    la révélation deviendra payante, c'est ICI que le 402 se branchera, sans
+ *    toucher aux listes ni au frontend.
+ */
+router.get(
+  '/:id/contact',
+  limiteurContact(),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id || '');
+    let doc = await Establishment.findById(id).select('telephone whatsapp test');
+    let type = 'etablissement';
+
+    if (!doc) {
+      const sante = await HealthFacility.findById(id).select('telephone type test');
+      if (sante) {
+        doc = sante;
+        type = sante.type;
+      }
+    }
+
+    // Les fiches d'évaluation (`test: true`) restent invisibles du public, y
+    // compris par cette route : elles ne doivent pas devenir un annuaire parallèle.
+    if (!doc || doc.test === true) throw new ApiError(404, 'Établissement introuvable.');
+
+    const telephone = String(doc.telephone || '').trim();
+    if (!telephone) throw new ApiError(404, 'Aucun numéro publié pour cette fiche.');
+    const whatsapp = String(doc.whatsapp || telephone).trim();
+
+    console.info(
+      `[contact] fiche ${id} (${type}) révélée — numéro ${masquerNumero(telephone)} — IP ${ipFiable(req)}`
+    );
+
+    res.json({
+      id,
+      type,
+      telephone,
+      whatsapp,
+      acces: { gratuit: true, payantActif: false },
     });
   })
 );
@@ -1518,7 +1586,9 @@ router.patch(
     }
 
     await doc.save();
-    res.json({ etablissement: doc.toCardJSON({ base: basePublique(req) }) });
+    // Le gérant vient de modifier SA fiche : il doit retrouver ses numéros dans la
+    // réponse (le public, lui, passe par GET /:id/contact).
+    res.json({ etablissement: doc.toCardJSON({ base: basePublique(req), avecContact: true }) });
   })
 );
 

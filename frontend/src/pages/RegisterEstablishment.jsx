@@ -709,7 +709,7 @@ export default function RegisterEstablishment() {
             {position.depuisCache ? ' — dernière position enregistrée' : ''}
           </p>
         ) : position.loading ? (
-          // Le GPS peut mettre 10-30 s à accrocher. Sans ce message, l'écran
+          // v57 : 20 s de délai pour le vrai GPS. Sans ce message, l'écran
           // ressemble à un formulaire bloqué — et l'inscripteur croit qu'il doit
           // toucher encore une fois « Utiliser ma position actuelle ».
           <p
@@ -718,9 +718,9 @@ export default function RegisterEstablishment() {
           >
             <IconLoader size={13} className="mt-px shrink-0" />
             <span>
-              Recherche de votre position…
+              Recherche de votre position par satellite…
               {position.rechercheLongue
-                ? ' Cela prend plus de temps que prévu : sortez à l’air libre, ou placez votre position sur la carte.'
+                ? ' Le GPS satellite peut mettre 20 secondes à accrocher : sortez à l’air libre, ou placez votre position sur la carte.'
                 : ''}
             </span>
           </p>
@@ -731,12 +731,38 @@ export default function RegisterEstablishment() {
               : 'Position non détectée : touchez « Utiliser ma position actuelle », ou « Placer sur la carte ».'}
           </p>
         )}
-        {/* Garde-fou de précision (26/11) : un GPS qui répond depuis le réseau peut
-            dériver de plusieurs kilomètres — c'est ainsi qu'une boulangerie s'est
-            retrouvée 2 km plus loin. Au-delà de 500 m (`precisionFaible`), la
-            position est conservée mais l'inscripteur doit le SAVOIR, avec la marche
-            à suivre juste à côté : le bouton carte est la seule façon d'obtenir un
-            point juste quand le ciel est masqué. */}
+        {/* v57 — MESURE REFUSÉE POUR IMPRÉCISION. Une fiche créée sur une position
+            réseau (plus de 100 m d'incertitude) envoie les clients au mauvais
+            endroit : c'est ainsi qu'une boulangerie s'est retrouvée 2 km plus loin.
+            Le hook n'enregistre plus ce point-là ; ce bandeau est donc le SEUL
+            endroit où l'inscripteur apprend pourquoi il n'a pas de position, et ce
+            qu'il peut faire. Le texte vient du hook, chiffre mesuré compris. */}
+        {position.avertissementPrecision && (
+          <p
+            role="alert"
+            className="mb-2 flex items-start gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-semibold leading-snug text-amber-900"
+          >
+            <Icon name="alert" size={13} className="mt-px shrink-0" />
+            <span>{position.avertissementPrecision}</span>
+          </p>
+        )}
+        {/* v57 — GPS muet : les 20 s du délai sont écoulées sans mesure. Le bouton
+            demandé est en pleine largeur, sous le message, pour qu'il ne passe pas
+            pour une simple mention à côté du texte. */}
+        {position.gpsMuet && (
+          <button
+            type="button"
+            onClick={() => setCarteOuverte(true)}
+            className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] font-bold text-amber-900"
+          >
+            <Icon name="mapPin" size={14} />
+            Le GPS n'a pas répondu. Choisir sur la carte
+          </button>
+        )}
+        {/* Garde-fou de précision (26/11, resserré en v57) : depuis que les mesures
+            de plus de 100 m sont refusées, `precisionFaible` (500 m) ne peut plus
+            viser qu'une position MÉMORISÉE avant cette règle. Elle reste affichée :
+            l'inscripteur doit savoir que le point qu'il voit peut être faux. */}
         {coords && position.precisionFaible && (
           <p
             role="alert"

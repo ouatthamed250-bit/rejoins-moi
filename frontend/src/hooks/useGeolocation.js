@@ -25,21 +25,34 @@
 //    points à plusieurs centaines de mètres, voire au-delà du kilomètre, ce qui
 //    n'a aucun sens pour « le commerce le plus proche ». On accepte donc l'accroche
 //    plus lente du vrai GPS (10-30 s) — c'est le prix d'une distance utile.
-//  - `watchPosition` + `maximumAge: 30 s` (v49) : une PHOTO au démarrage
-//    (`getCurrentPosition`) restait figée sur la mesure du moment, et le téléphone
-//    pouvait resservir une position vieille de cinq minutes — d'où l'impression
-//    d'« ancienne position » et des distances qui ne bougeaient plus. Un suivi
-//    continu corrige la distance quand la personne marche, et 30 s de fraîcheur
-//    maximum interdisent de présenter une mesure périmée comme actuelle.
-//  - `timeout: 30000` : laissé au vrai GPS le temps d'accrocher ; au-delà de 12 s
-//    sans mesure, l'écran affiche « Recherche de votre position… » (état
-//    `rechercheLongue`) au lieu de laisser croire que tout est bloqué.
+//  - `watchPosition` (v49) : une PHOTO au démarrage (`getCurrentPosition`) restait
+//    figée sur la mesure du moment, et le téléphone pouvait resservir une position
+//    vieille de cinq minutes — d'où l'impression d'« ancienne position » et des
+//    distances qui ne bougeaient plus. Un suivi continu corrige la distance quand
+//    la personne marche.
+//  - v57 — GPS HAUTE PRÉCISION : `maximumAge: 0` (aucune mesure resservie par le
+//    téléphone, même vieille d'une seconde) et `timeout: 20000` (20 s laissées au
+//    satellite pour s'accrocher). `enableHighAccuracy: true` reste indispensable :
+//    sans lui, dix secondes d'écoute ne font que répéter la position réseau.
+//  - v57 — REFUS DES POSITIONS APPROXIMATIVES : une mesure dont `coords.accuracy`
+//    dépasse 100 m (`PRECISION_MAX_METRES`) n'est NI affichée NI enregistrée —
+//    `enregistrerPosition` n'est jamais appelé pour elle. C'est une position
+//    réseau, pas le point du commerce. L'écoute reste OUVERTE pour laisser le vrai
+//    GPS s'affiner (la mesure suivante remplace la mauvaise), et l'utilisateur
+//    reçoit un avertissement doux (`avertissementPrecision`) qui ne lui ment pas :
+//    se déplacer à l'air libre, ou poser son repère sur la carte
+//    (`avertissementPrecision` porte le message prêt à afficher).
+//    Une mesure SANS `accuracy` chiffrée est acceptée : le téléphone n'annonce
+//    alors aucune incertitude, et refuser bloquerait les navigateurs qui l'omettent.
+//  - `timeout` atteint sans mesure (`code === 3`) : `gpsMuet` passe à vrai et
+//    l'écran propose le bouton « Le GPS n'a pas répondu. Choisir sur la carte ».
+//    Une seconde d'attente de plus ne produirait rien : le GPS a déjà eu 20 s.
 //  - Suivi coupé en arrière-plan (`visibilitychange`) : pas de GPS allumé pour un
 //    écran éteint ; il repart au retour dans l'app, et la position affichée est
 //    alors rafraîchie même si une mesure mémorisée existait.
-//  - `coords.accuracy` est désormais LU : au-delà de 500 m, la position est
-//    conservée mais l'utilisateur est averti (« position approximative ») — voir
-//    le callback de succès. Une mauvaise mesure n'est jamais présentée comme sûre.
+//  - `coords.accuracy` reste exposé (`precisionMetres`) ; `precisionFaible`
+//    (> 500 m) ne peut plus concerner qu'une position MÉMORISÉE AVANT cette règle :
+//    elle sert de garde-fou sur les écrans qui l'affichent (inscription).
 //  - AUCUN point inventé : on ne fabrique jamais une position « au cas où » (des
 //    distances fausses, ex. « 236 m » pour un lieu à 22 km, sont pires qu'aucune
 //    distance).
@@ -57,13 +70,62 @@ import {
 } from '../utils/position.js';
 
 /** Délai laissé au téléphone pour rendre une mesure (`watchPosition`). */
-const DELAI_MESURE_MS = 30000;
+const DELAI_MESURE_MS = 20000;
 /** Au-delà, l'écran annonce que la recherche prend du temps (sans l'interrompre). */
 const DELAI_RECHERCHE_LENTE_MS = 12000;
+/**
+ * Délai accordé au GPS APRÈS une mesure refusée pour imprécision, avant de couper
+ * l'écoute quand aucune position valide n'est encore affichée.
+ *
+ * Pourquoi ce minuteur en plus du `timeout` du navigateur : une fois qu'il a rendu
+ * une mesure, `watchPosition` n'est plus « en attente » — Chrome ne déclenche donc
+ * plus `code === 3`, et l'écoute resterait ouverte, spinner compris, indéfiniment.
+ * Huit secondes suffisent au vrai GPS pour accrocher. Au-delà, l'avertissement
+ * (avec la carte) reste seul à l'écran : c'est une issue, pas un blocage.
+ */
+const DELAI_RETENTE_APRES_REFUS_MS = 8000;
 /** Déplacement (m) à partir duquel une nouvelle mesure remplace la précédente. */
 const DISTANCE_MAJ_METRES = 20;
-/** Fraîcheur maximale acceptée d'une mesure réutilisée par le téléphone. */
-const AGE_MAX_MESURE_MS = 30 * 1000;
+
+/**
+ * Précision maximale ACCEPTÉE pour une mesure, en mètres (`coords.accuracy`).
+ *
+ * C'est le seuil qui distingue « un point » d'« un quartier » : au-delà de 100 m,
+ * le téléphone a répondu depuis le réseau (antenne, Wi-Fi), pas depuis les
+ * satellites. Une telle mesure n'est jamais affichée ni enregistrée : elle
+ * enverrait les clients au mauvais endroit, c'est-à-dire exactement le défaut que
+ * cette règle corrige. L'utilisateur est prévenu et peut poser son repère lui-même.
+ */
+export const PRECISION_MAX_METRES = 100;
+
+/**
+ * Nombre de mesures imprécises consécutives avant de couper l'écoute.
+ *
+ * Trois suffisent : si le téléphone n'a rien de mieux à proposer après trois
+ * tentatives, il ne proposera rien de mieux — et laisser un spinner tourner
+ * indéfiniment est exactement ce que les utilisateurs décrivent comme « bloqué ».
+ * L'avertissement, lui, reste affiché avec la carte comme issue.
+ */
+const MAX_MESURES_REFUSEES = 3;
+
+/**
+ * Message d'avertissement pour une mesure refusée, prêt à afficher.
+ *
+ * Il dit trois choses, dans cet ordre : ce qui se passe (signal faible + chiffre
+ * mesuré), quoi faire à l'extérieur, et quelle porte de sortie reste ouverte
+ * (le bouton « Choisir sur la carte »). Aucune position n'est promise.
+ *
+ * @param {number} metres précision annoncée par le téléphone (`coords.accuracy`)
+ * @returns {string}
+ */
+export function messagePrecisionFaible(metres) {
+  const arrondi = Math.max(1, Math.round(Number(metres) || 0));
+  return (
+    `Votre signal GPS est faible (précision de ${arrondi} mètres). ` +
+    "Veuillez vous déplacer à l'extérieur ou utiliser le bouton 'Choisir sur la carte' " +
+    'pour placer votre repère manuellement.'
+  );
+}
 
 /**
  * Point d'appel UNIQUE au GPS du module (`watchPosition`).
@@ -71,8 +133,9 @@ const AGE_MAX_MESURE_MS = 30 * 1000;
  * Même `watchPosition` sert au calibrage d'une fiche ET à la position de
  * l'utilisateur : un seul endroit à corriger si un constructeur se comporte mal,
  * et une seule ligne à auditer pour savoir QUAND le téléphone est sollicité.
- * `maximumAge` n'est jamais laissé au hasard : 0 pour un point de fiche (mesure
- * neuve exigée), 30 s pour l'utilisateur (assez frais pour une distance).
+ * `maximumAge` n'est jamais laissé au hasard : 0 partout (une mesure neuve est
+ * exigée — v57), le suivi continu assurant la fraîcheur que `maximumAge` assurait
+ * avant.
  */
 function suivrePosition(succes, echec, options) {
   return navigator.geolocation.watchPosition(succes, echec, options);
@@ -210,6 +273,8 @@ export function calibrerPositionGps(dureeMs = 10000) {
  *   permission: 'granted'|'denied'|'prompt'|'inconnue', demandeRequise: boolean,
  *   gesteRequis: boolean, source: 'gps'|'manuel'|null, ageMinutes: number|null,
  *   precisionMetres: number|null, precisionFaible: boolean,
+ *   precisionRefusee: boolean, precisionRefuseeMetres: number|null,
+ *   avertissementPrecision: string|null, gpsMuet: boolean,
  *   relancer: () => void, choisirPosition: (lat: number, lng: number) => void,
  *   oublier: () => void }}
  */
@@ -230,6 +295,17 @@ export function useGeolocation({ auto = true } = {}) {
     const brute = memoireInitiale?.accuracy;
     return brute != null && Number.isFinite(Number(brute)) ? Math.round(Number(brute)) : null;
   });
+  // v57 — mesure REFUSÉE pour imprécision. `precisionRefusee` dit qu'une mesure a
+  // été écartée (l'écoute, elle, continue), `precisionRefuseeMetres` garde son
+  // chiffre pour que le message puisse citer « X mètres », et
+  // `avertissementPrecision` porte le texte prêt à afficher aux écrans.
+  const [precisionRefusee, setPrecisionRefusee] = useState(false);
+  const [precisionRefuseeMetres, setPrecisionRefuseeMetres] = useState(null);
+  const [avertissementPrecision, setAvertissementPrecision] = useState(null);
+  // `gpsMuet` : les 20 s du délai sont écoulées sans la moindre mesure. L'écran
+  // montre alors le bouton « Le GPS n'a pas répondu. Choisir sur la carte » — le
+  // seul geste qui reste utile quand le ciel est masqué.
+  const [gpsMuet, setGpsMuet] = useState(false);
   const [loading, setLoading] = useState(false);
   // `rechercheLongue` : l'écoute dure plus de douze secondes sans mesure. L'écran
   // peut alors dire pourquoi (ciel masqué, intérieur) au lieu de laisser tourner un
@@ -258,6 +334,18 @@ export function useGeolocation({ auto = true } = {}) {
   const minuteurLentRef = useRef(null);
   const precisionRef = useRef(precisionMetres);
   precisionRef.current = precisionMetres;
+  // Miroir de `precisionRefusee` pour le gestionnaire d'erreurs : au moment où le
+  // délai de 20 s expire, il doit savoir qu'une mesure a DÉJÀ été refusée pour
+  // imprécision, afin de ne pas remplacer ce message-là par « GPS muet ».
+  const precisionRefuseeRef = useRef(false);
+  precisionRefuseeRef.current = precisionRefusee;
+  // Nombre de mesures consécutives refusées pour imprécision. Un GPS à l'intérieur
+  // peut n'annoncer que des mesures réseau, à l'infini : sans ce compteur, le
+  // spinner tournerait sans fin. Après `MAX_MESURES_REFUSEES`, l'écoute est coupée
+  // et l'avertissement (avec la carte) reste seul à l'écran.
+  const refusRef = useRef(0);
+  /** Minuteur « le GPS a eu sa chance » après une mesure refusée (voir la constante). */
+  const minuteurRefusRef = useRef(null);
 
   /** Coupe le minuteur « la recherche prend du temps » et retombe sur l'état normal. */
   const arreterMinuteurLent = useCallback(() => {
@@ -276,6 +364,10 @@ export function useGeolocation({ auto = true } = {}) {
   const arreterVeille = useCallback(() => {
     arreterSuivi(veilleRef.current);
     veilleRef.current = null;
+    if (minuteurRefusRef.current != null) {
+      clearTimeout(minuteurRefusRef.current);
+      minuteurRefusRef.current = null;
+    }
     arreterMinuteurLent();
     setLoading(false);
   }, [arreterMinuteurLent]);
@@ -300,6 +392,16 @@ export function useGeolocation({ auto = true } = {}) {
     setLoading(true);
     setError(null);
     setRechercheLongue(false);
+    // Nouvelle tentative : les avertissements de la précédente ne valent plus.
+    setGpsMuet(false);
+    setAvertissementPrecision(null);
+    setPrecisionRefusee(false);
+    setPrecisionRefuseeMetres(null);
+    refusRef.current = 0;
+    if (minuteurRefusRef.current != null) {
+      clearTimeout(minuteurRefusRef.current);
+      minuteurRefusRef.current = null;
+    }
 
     // Le GPS peut accrocher tard (10-30 s à l'extérieur). Au bout de douze
     // secondes, l'écran le DIT au lieu de laisser croire à un blocage ; l'écoute,
@@ -315,6 +417,58 @@ export function useGeolocation({ auto = true } = {}) {
           const { latitude, longitude, accuracy } = pos.coords;
           const precise = Number.isFinite(accuracy) ? Math.round(accuracy) : null;
           const precedente = positionRef.current;
+
+          // ── v57 : contrôle de précision AVANT tout usage de la mesure ────────
+          // Au-delà de 100 m, ce n'est pas un point mais un quartier : la mesure
+          // est ÉCARTÉE. `enregistrerPosition` n'est pas appelé (rien n'est
+          // mémorisé), la position affichée ne bouge pas, et l'écoute reste
+          // OUVERTE — le vrai GPS peut encore s'accrocher et rendre, quelques
+          // secondes plus tard, une mesure que l'on acceptera. On ne prive donc
+          // personne de sa position : on refuse seulement de présenter celle-ci.
+          if (precise != null && precise > PRECISION_MAX_METRES) {
+            precisionRefuseeRef.current = true; // lu par le gestionnaire de délai
+            refusRef.current += 1;
+            setPrecisionRefusee(true);
+            setPrecisionRefuseeMetres(precise);
+            setAvertissementPrecision(messagePrecisionFaible(precise));
+            setGpsMuet(false);
+            // Une position VALIDE est déjà utilisable : la recherche ne bloque plus
+            // l'écran, elle ne fait que s'affiner.
+            if (precedente) {
+              setLoading(false);
+              arreterMinuteurLent();
+              return;
+            }
+            // Aucune position, et le téléphone s'entête à répondre depuis le réseau :
+            // on rend le GPS au système au bout de trois mesures, plutôt que de
+            // laisser tourner un spinner qui ne mènera à rien. L'avertissement reste.
+            if (refusRef.current >= MAX_MESURES_REFUSEES) {
+              arreterVeille();
+              return;
+            }
+            // Une ou deux mesures réseau, puis silence : le navigateur ne signalera
+            // plus de délai (voir DELAI_RETENTE_APRES_REFUS_MS). Ce minuteur garantit
+            // que le spinner s'arrête et que l'avertissement reste seul à l'écran.
+            if (minuteurRefusRef.current == null) {
+              minuteurRefusRef.current = setTimeout(() => {
+                minuteurRefusRef.current = null;
+                if (monte.current) arreterVeille();
+              }, DELAI_RETENTE_APRES_REFUS_MS);
+            }
+            return;
+          }
+
+          // Mesure acceptée : l'avertissement de précision tombe, et le compteur
+          // de refus repart de zéro.
+          refusRef.current = 0;
+          if (minuteurRefusRef.current != null) {
+            clearTimeout(minuteurRefusRef.current);
+            minuteurRefusRef.current = null;
+          }
+          setAvertissementPrecision(null);
+          setPrecisionRefusee(false);
+          setPrecisionRefuseeMetres(null);
+          setGpsMuet(false);
 
           // Mise à jour UTILE seulement : première mesure, déplacement réel, ou
           // précision nettement meilleure (le GPS vient d'accrocher). Sans ce
@@ -346,16 +500,11 @@ export function useGeolocation({ auto = true } = {}) {
           setDemandeRequise(false);
           setLoading(false);
           arreterMinuteurLent();
-          // Contrôle de précision, APRÈS le succès : la position est conservée (mieux
-          // vaut une distance annoncée comme approximative qu'aucune distance), mais on
-          // dit à l'utilisateur à quel point elle est incertaine, et comment faire mieux.
-          // `accuracy` est le rayon d'incertitude en mètres annoncé par le téléphone.
-          setError(
-            accuracy && accuracy > 500
-              ? `Position approximative (±${Math.round(accuracy)} m). ` +
-                  `Pour plus de précision, essayez à l'extérieur ou choisissez votre position sur la carte.`
-              : null
-          );
+          // Plus de garde-fou « position approximative » à ce stade : une mesure
+          // au-delà de 100 m est refusée AVANT ce point (voir plus haut). Ce qui
+          // arrive ici est donc toujours une mesure utilisable, et une éventuelle
+          // erreur antérieure (refus d'autorisation, GPS muet) est périmée.
+          setError(null);
         },
         async (err) => {
           if (!monte.current) return;
@@ -386,16 +535,29 @@ export function useGeolocation({ auto = true } = {}) {
           // (« Réessayer », « Choisir sur la carte »).
           arreterVeille();
           setGesteRequis(false);
-          setError(
-            err?.code === 3
-              ? 'Le téléphone met trop de temps à trouver la position. Sortez à l’air libre, puis réessayez — ou choisissez votre position sur la carte.'
-              : 'Localisation indisponible. Vérifiez que la localisation est activée sur le téléphone.'
-          );
+          if (err?.code === 3) {
+            // 20 s écoulées sans mesure utilisable : le GPS n'a pas répondu. L'écran
+            // affiche le bouton « Le GPS n'a pas répondu. Choisir sur la carte ».
+            setGpsMuet(true);
+            setError(
+              precisionRefuseeRef.current
+                ? // Une mesure est bien arrivée, mais trop imprécise : le message
+                  // utile est celui de la précision, qui cite le chiffre mesuré.
+                  // `avertissementPrecision` reste donc seul affiché.
+                  null
+                : "Le GPS n'a pas répondu. Sortez à l'air libre, puis réessayez — ou choisissez votre position sur la carte."
+            );
+          } else {
+            setError(
+              'Localisation indisponible. Vérifiez que la localisation est activée sur le téléphone.'
+            );
+          }
           setDemandeRequise(true);
         },
-        // Haute précision (voir l'en-tête) ; 30 s de fraîcheur maximum pour ne
-        // jamais présenter une mesure périmée comme la position actuelle.
-        { enableHighAccuracy: true, timeout: DELAI_MESURE_MS, maximumAge: AGE_MAX_MESURE_MS }
+        // v57 : haute précision (vrai GPS), 20 s pour accrocher, et `maximumAge: 0`
+        // — une position mémorisée par le téléphone n'est JAMAIS resservie, même
+        // vieille d'une seconde : elle ne décrit pas l'endroit où l'on est.
+        { enableHighAccuracy: true, timeout: DELAI_MESURE_MS, maximumAge: 0 }
       );
     } catch (err) {
       arreterVeille();
@@ -440,6 +602,13 @@ export function useGeolocation({ auto = true } = {}) {
     setSource('manuel');
     setAgeMinutes(0);
     setPrecisionMetres(null); // un choix n'est pas une mesure : aucune précision à annoncer
+    // Un point CHOISI règle la question de la précision : l'avertissement et le
+    // constat d'échec du GPS n'ont plus rien à dire.
+    precisionRefuseeRef.current = false;
+    setPrecisionRefusee(false);
+    setPrecisionRefuseeMetres(null);
+    setAvertissementPrecision(null);
+    setGpsMuet(false);
     setDepuisCache(false);
     setGesteRequis(false);
     setDemandeRequise(false);
@@ -457,7 +626,14 @@ export function useGeolocation({ auto = true } = {}) {
     setSource(null);
     setAgeMinutes(null);
     setPrecisionMetres(null);
+    // Position oubliée : plus aucun avertissement à porter.
+    precisionRefuseeRef.current = false;
+    setPrecisionRefusee(false);
+    setPrecisionRefuseeMetres(null);
+    setAvertissementPrecision(null);
+    setGpsMuet(false);
     setDepuisCache(false);
+    setError(null);
   }, [arreterVeille]);
 
   /**
@@ -475,6 +651,11 @@ export function useGeolocation({ auto = true } = {}) {
     setSource(null);
     setAgeMinutes(null);
     setPrecisionMetres(null);
+    precisionRefuseeRef.current = false;
+    setPrecisionRefusee(false);
+    setPrecisionRefuseeMetres(null);
+    setAvertissementPrecision(null);
+    setGpsMuet(false);
     setDepuisCache(false);
     setError(null);
     demander();
@@ -555,6 +736,8 @@ export function useGeolocation({ auto = true } = {}) {
       veilleRef.current = null;
       if (minuteurLentRef.current != null) clearTimeout(minuteurLentRef.current);
       minuteurLentRef.current = null;
+      if (minuteurRefusRef.current != null) clearTimeout(minuteurRefusRef.current);
+      minuteurRefusRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -574,10 +757,21 @@ export function useGeolocation({ auto = true } = {}) {
     source,
     ageMinutes,
     precisionMetres,
+    // v57 : une mesure a été REFUSÉE parce qu'elle dépassait `PRECISION_MAX_METRES`
+    // (100 m). Rien n'a été enregistré. `avertissementPrecision` est le texte exact
+    // à afficher (il cite le chiffre mesuré et propose « Choisir sur la carte »),
+    // et `precisionRefuseeMetres` le chiffre seul, pour les écrans qui le veulent.
+    precisionRefusee,
+    precisionRefuseeMetres,
+    avertissementPrecision,
+    // v57 : le délai de 20 s est écoulé sans mesure. Les écrans affichent alors le
+    // bouton « Le GPS n'a pas répondu. Choisir sur la carte ».
+    gpsMuet,
     // Seuil de 500 m : au-delà, ce n'est plus « une position un peu floue », c'est
-    // un point qui peut être dans un autre quartier. L'écran d'inscription s'en sert
-    // pour afficher une alerte visible, avec la marche à suivre (« Placer sur la
-    // carte »), au lieu de laisser croire à une position fiable.
+    // un point qui peut être dans un autre quartier. Depuis la v57, une mesure de ce
+    // genre n'est plus enregistrée : ce garde-fou ne peut donc plus viser qu'une
+    // position MÉMORISÉE avant cette règle. L'écran d'inscription s'en sert pour
+    // afficher une alerte visible, avec la marche à suivre (« Placer sur la carte »).
     precisionFaible: precisionMetres != null && precisionMetres > 500,
     relancer: demander,
     actualiser,

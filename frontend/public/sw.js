@@ -454,6 +454,25 @@
 //       • RegisterEstablishment.jsx change (nouvelle empreinte index-*.js) :
 //         nouveau nom de cache, sinon un téléphone déjà installé garderait
 //         l'ancien formulaire avec l'ancienne présélection.
+// v57 : GPS haute précision et refus des positions approximatives (03/12).
+//       • hooks/useGeolocation.js : `enableHighAccuracy: true`, `timeout: 20000`
+//         et `maximumAge: 0` sur `watchPosition`. Une position mémorisée par le
+//         téléphone n'est plus jamais resservie, fût-elle vieille d'une seconde :
+//         le GPS satellite a 20 s pour rendre une mesure neuve.
+//       • Une mesure dont `coords.accuracy` dépasse 100 mètres n'est plus NI
+//         affichée NI enregistrée : c'est une position réseau (jusqu'à 1 km
+//         d'erreur), pas le point d'un commerce. `enregistrerPosition` n'est pas
+//         appelé, l'écoute reste ouverte pour laisser le GPS s'affiner, et
+//         l'utilisateur reçoit « Votre signal GPS est faible (précision de
+//         X mètres)… » avec « Choisir sur la carte » comme issue immédiate.
+//       • Délai de 20 s dépassé sans mesure : « Le GPS n'a pas répondu. Choisir
+//         sur la carte ». Pendant la recherche, un spinner annonce « Recherche de
+//         votre position par satellite… » au lieu d'un écran muet.
+//       • PromptLocalisation.jsx, RegisterEstablishment.jsx et useGeolocation.js
+//         changent : nouvelles empreintes index-*.js, donc nouveau nom de cache —
+//         sinon un téléphone déjà installé continuerait d'accepter les positions
+//         approximatives, c'est-à-dire de placer des fiches à un kilomètre du
+//         commerce.
 // v56 : photo d'accueil en fondu, logo de repli (03/12).
 //       • Au premier lancement sur un réseau froid, la photo du pont (105 Ko)
 //         arrive plusieurs secondes après le texte : les voiles sombres
@@ -516,7 +535,7 @@
 //         20 minutes : une page laissée ouverte apprend ainsi le déploiement.
 //       • RegisterEstablishment.jsx, MiseAJourPWA.jsx et sw.js changent :
 //         nouvelles empreintes index-*.js, donc nouveau nom de cache.
-const VERSION = 'v56';
+const VERSION = 'v57';
 const CACHE_APP = `rejoinsmoi-app-${VERSION}`;
 const CACHE_DONNEES = `rejoinsmoi-donnees-${VERSION}`;
 const CACHES_ACTUELS = [CACHE_APP, CACHE_DONNEES];
